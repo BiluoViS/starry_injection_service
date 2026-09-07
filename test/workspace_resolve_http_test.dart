@@ -1,0 +1,180 @@
+// Task 9.1, HTTP layer: the status code a host actually receives.
+//
+// The rewrite tests check the exception types. These check that the exceptions
+// survive the trip through handleResolve, because that is the layer the host
+// sees -- and the whole point of 8.3 was that a host can tell the four
+// situations apart. Resolution moving into the planner must not undo that.
+
+import 'package:starry_injection_service/starry_injection_service.dart';
+import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:test/test.dart';
+
+import 'support/fake_asset_source.dart';
+import 'support/test_entries.dart';
+
+class _StubBindings implements BindingsReadSource {
+  const _StubBindings(this.view);
+  final BindingsView view;
+
+  @override
+  Future<BindingsView> read() async => view;
+}
+
+BindingsView _viewWith(
+  String locator, {
+  List<String> open = const <String>['local'],
+  String role = 'card',
+}) => BindingsView(
+  profiles: <BindingProfile>[
+    BindingProfile(
+      id: 'd',
+      name: 'default',
+      isDefault: true,
+      assets: <BindingAsset>[BindingAsset(locator: locator, role: role)],
+    ),
+  ],
+  workspaces: const <WorkspaceBinding>[],
+  openLibraries: open,
+);
+
+Future<InjectionHttpResponse> _resolve(
+  Map<String, dynamic> body, {
+  BindingsView? view,
+  WorkspaceAssetProbe? probe,
+}) => handleResolve(
+  body,
+  InjectionResolver(
+    assetSource: FakeAssetSource(
+      cards: <String, Character>{'c1': testCard(now: DateTime.utc(2026), id: 'c1')},
+    ),
+  ),
+  bindings: _StubBindings(view ?? _viewWith('local#character/c1')),
+  assetProbe: probe,
+);
+
+void main() {
+  test('a workspace request resolves without naming any resource', () async {
+    final response = await _resolve(<String, dynamic>{
+      'workspacePath': r'D:\Proj',
+      'probe': 'hi',
+      'model': 'gpt-5.6-terra',
+    });
+
+    expect(response.statusCode, 200);
+    expect(response.body['outcome'], 'resolved');
+  });
+
+  test('nothing bound is 200 with outcome noBinding', () async {
+    final response = await _resolve(
+      <String, dynamic>{'workspacePath': r'D:\Proj', 'probe': 'hi'},
+      view: const BindingsView(
+        profiles: <BindingProfile>[],
+        workspaces: <WorkspaceBinding>[],
+        openLibraries: <String>['local'],
+      ),
+    );
+
+    expect(response.statusCode, 200);
+    // Not an error, and not byte-identical to a resolved-but-empty answer --
+    // that pair was indistinguishable before 8.3, so a binding that was never
+    // configured looked exactly like one that works.
+    expect(response.body['outcome'], 'noBinding');
+  });
+
+  test('a closed library is 409, never a silent redirect', () async {
+    final response = await _resolve(
+      <String, dynamic>{'workspacePath': r'D:\Proj'},
+      view: _viewWith('account#abc#character/c1'),
+    );
+
+    expect(response.statusCode, 409);
+    expect(response.body['error'], 'library_unavailable');
+    expect(response.body['library'], 'account#abc');
+    // Falling back to whichever library is open would serve one account's card
+    // under another's session and look like success.
+    expect(response.statusCode, isNot(200));
+  });
+
+  test('a missing bound asset is 404 with its own code', () async {
+    final response = await _resolve(
+      <String, dynamic>{'workspacePath': r'D:\Proj'},
+      probe: (_) => WorkspaceAssetState.missing,
+    );
+
+    expect(response.statusCode, 404);
+    expect(response.body['error'], 'asset_file_missing');
+  });
+
+  test('an undecodable bound asset is 422, not 404 and not 500', () async {
+    final response = await _resolve(
+      <String, dynamic>{'workspacePath': r'D:\Proj'},
+      probe: (_) => WorkspaceAssetState.undecodable,
+    );
+
+    // The asset is there, so not 404; the service is fine, so not 500.
+    expect(response.statusCode, 422);
+    expect(response.body['error'], 'asset_undecodable');
+  });
+
+  test('an unusable workspace path is 400', () async {
+    final response = await _resolve(<String, dynamic>{
+      'workspacePath': 'relative/path',
+    });
+
+    expect(response.statusCode, 400);
+    expect(response.body['error'], 'bad_request');
+  });
+
+  test('mixing workspace and explicit form is 400', () async {
+    final response = await _resolve(<String, dynamic>{
+      'workspacePath': r'D:\Proj',
+      'characterCardId': 'c1',
+    });
+
+    expect(response.statusCode, 400);
+  });
+
+  test('the five workspace outcomes give five distinct signals', () async {
+    final signals = <String>{};
+    for (final probe in <(BindingsView?, WorkspaceAssetProbe?)>[
+      (null, (_) => WorkspaceAssetState.usable),
+      (
+        const BindingsView(
+          profiles: <BindingProfile>[],
+          workspaces: <WorkspaceBinding>[],
+          openLibraries: <String>['local'],
+        ),
+        null,
+      ),
+      (_viewWith('account#abc#character/c1'), null),
+      (null, (_) => WorkspaceAssetState.missing),
+      (null, (_) => WorkspaceAssetState.undecodable),
+    ]) {
+      final response = await _resolve(
+        <String, dynamic>{'workspacePath': r'D:\Proj'},
+        view: probe.$1,
+        probe: probe.$2,
+      );
+      signals.add(
+        '${response.statusCode}/${response.body['error'] ?? response.body['outcome']}',
+      );
+    }
+
+    // Same guarantee as 8.3, now reached through binding resolution instead of
+    // asset loading. Asserting the set size is what catches two of them
+    // collapsing; checking each alone would pass even then.
+    expect(signals, hasLength(5), reason: 'got $signals');
+  });
+
+  test('an explicit request is unaffected by the bindings source', () async {
+    // The path that already worked must keep working without consulting
+    // bindings at all -- the dev CLI and the existing tests depend on it.
+    final response = await _resolve(<String, dynamic>{
+      'characterCardId': '',
+      'probe': 'hi',
+    });
+
+    expect(response.statusCode, 200);
+    expect(response.body['outcome'], 'noBinding');
+  });
+}

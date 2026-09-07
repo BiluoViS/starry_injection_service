@@ -19,6 +19,8 @@ import '../application/injection_resolver.dart';
 import '../protocol/health.dart';
 import '../protocol/resolve_injections.dart';
 import 'bindings_read_source.dart';
+import 'workspace_request_rewrite.dart';
+import '../application/workspace_resolution.dart';
 
 /// The injection endpoint path.
 const String resolveInjectionsPath = '/v1/injections:resolve';
@@ -56,8 +58,10 @@ class InjectionHttpResponse {
 /// host exactly like "nothing to inject" and hide the bug.
 Future<InjectionHttpResponse> handleResolve(
   Map<String, dynamic> json,
-  InjectionResolver resolver,
-) async {
+  InjectionResolver resolver, {
+  BindingsReadSource bindings = const EmptyBindingsReadSource(),
+  WorkspaceAssetProbe? assetProbe,
+}) async {
   final ResolveInjectionsRequest request;
   try {
     request = ResolveInjectionsRequest.fromJson(json);
@@ -69,8 +73,32 @@ Future<InjectionHttpResponse> handleResolve(
   }
 
   try {
-    final result = await resolver.resolve(request);
+    // A workspace request names no resources; the planner resolves the
+    // binding first and hands the resolver an explicit request. Binding
+    // resolution therefore reports failures through the same exceptions as
+    // asset loading, so the four distinguishable outcomes stay distinguishable
+    // no matter which stage discovered the problem.
+    final rewrite = await rewriteWorkspaceRequest(
+      request,
+      bindings,
+      assetProbe: assetProbe,
+    );
+    if (rewrite != null && rewrite.isNoBinding) {
+      // Answered here, not by the resolver: see WorkspaceRequestRewrite
+      // .isNoBinding. Passing it downstream produces outcome: resolved.
+      return InjectionHttpResponse(200, ResolveInjectionsResult.empty.toJson());
+    }
+    final effective = rewrite?.request ?? request;
+    final result = await resolver.resolve(effective);
     return InjectionHttpResponse(200, result.toJson());
+  } on InjectionProtocolException catch (error) {
+    // Reachable from binding resolution, not just from parsing: an unusable
+    // workspacePath is a bad request, and letting it escape would report a
+    // host mistake as a server fault.
+    return InjectionHttpResponse(400, <String, dynamic>{
+      'error': 'bad_request',
+      'message': error.message,
+    });
   } on InjectionNotSignedInException catch (error) {
     // 401, not 404: the assets were never looked up, so claiming the card is
     // missing would send the user hunting for a deleted asset instead of
@@ -126,6 +154,7 @@ class StarryLocalInjectionServer {
     this.interceptor,
     InjectionHealthSource? healthSource,
     BindingsReadSource? bindingsSource,
+    this.assetProbe,
     void Function(String message)? logger,
   }) : healthSource = healthSource ?? const _AlwaysReadyHealthSource(),
        bindingsSource = bindingsSource ?? const EmptyBindingsReadSource(),
@@ -150,6 +179,14 @@ class StarryLocalInjectionServer {
   /// because a host that resolves its own bindings still needs the resolve
   /// endpoint, and an empty list is the truthful answer for it.
   final BindingsReadSource bindingsSource;
+
+  /// How the planner decides whether a bound asset is usable.
+  ///
+  /// Optional because the answer differs by deployment: the dev carrier reads
+  /// files, the app reads its libraries. Absent means existence is not checked
+  /// here, and a missing asset is then reported by the asset source during
+  /// loading -- the same outcome, discovered one step later.
+  final WorkspaceAssetProbe? assetProbe;
 
   final void Function(String message) _log;
 
@@ -337,7 +374,12 @@ class StarryLocalInjectionServer {
       });
     }
 
-    return handleResolve(Map<String, dynamic>.from(decoded), resolver);
+    return handleResolve(
+      Map<String, dynamic>.from(decoded),
+      resolver,
+      bindings: bindingsSource,
+      assetProbe: assetProbe,
+    );
   }
 
   /// Reads the body, refusing to *buffer* more than [maxRequestBodyBytes].

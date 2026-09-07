@@ -102,11 +102,30 @@ class ResolveInjectionsRecall {
 }
 
 /// A resolve request, already validated into typed form.
+///
+/// Two ways to say what to inject, and a request may use only one:
+///
+///  * **workspace form** (`workspacePath`, optionally `workspaceId`) -- the host
+///    says only where it is, and the planner resolves the binding. This is the
+///    form task 9.1 moves the DSH plugin to.
+///  * **explicit form** (`characterCardId`, `worldbookIds`) -- the caller names
+///    resources directly. Kept for the dev CLI and for tests, which need to
+///    resolve a specific card without configuring a binding first.
+///
+/// Supplying both is rejected rather than resolved by precedence. A precedence
+/// rule here would be a second binding authority, which is exactly the shape
+/// that already went wrong on the host side: `settings.bindings` winning over
+/// the session log means two writers disagree and the loser is silently
+/// discarded. When the disagreement is over *which character card*, the symptom
+/// is the model answering as the wrong character, not an error anyone sees.
 class ResolveInjectionsRequest {
   const ResolveInjectionsRequest({
     required this.characterCardId,
     required this.worldbookIds,
     required this.probe,
+    this.workspacePath,
+    this.workspaceId,
+    this.model,
     this.alreadyInjected = const <String>{},
     this.budget,
     this.recall,
@@ -121,10 +140,40 @@ class ResolveInjectionsRequest {
     if (rawRecall != null && rawRecall is! Map) {
       throw const InjectionProtocolException('recall must be an object');
     }
+    final workspacePath = _optionalString(json, 'workspacePath');
+    final hasWorkspace = workspacePath != null && workspacePath.trim().isNotEmpty;
+    final cardId = _optionalString(json, 'characterCardId') ?? '';
+    final bookIds = _stringList(json, 'worldbookIds');
+
+    // Rejected, not merged. See the class doc: a precedence rule would make
+    // this a second binding authority.
+    if (hasWorkspace && (cardId.trim().isNotEmpty || bookIds.isNotEmpty)) {
+      throw const InjectionProtocolException(
+        'workspacePath cannot be combined with characterCardId/worldbookIds: '
+        'the planner resolves the binding for a workspace, so naming resources '
+        'as well would leave two answers with no way to tell which was used',
+      );
+    }
+
+    // A workspace id without a path is meaningless: the id is a hint used to
+    // recognise the same workspace after a move, never the lookup key (paths
+    // are the one anchor every host shares). Accepting it alone would resolve
+    // nothing and look exactly like an unconfigured binding.
+    final workspaceId = _optionalString(json, 'workspaceId');
+    if (workspaceId != null && workspaceId.trim().isNotEmpty && !hasWorkspace) {
+      throw const InjectionProtocolException(
+        'workspaceId requires workspacePath: the path is the lookup key and the '
+        'id only identifies the same workspace after a move',
+      );
+    }
+
     return ResolveInjectionsRequest(
-      characterCardId: _optionalString(json, 'characterCardId') ?? '',
-      worldbookIds: _stringList(json, 'worldbookIds'),
+      characterCardId: cardId,
+      worldbookIds: bookIds,
       probe: _optionalString(json, 'probe') ?? '',
+      workspacePath: workspacePath,
+      workspaceId: workspaceId,
+      model: _optionalString(json, 'model'),
       alreadyInjected: _stringList(json, 'alreadyInjected').toSet(),
       budget: rawBudget == null
           ? null
@@ -142,12 +191,34 @@ class ResolveInjectionsRequest {
   /// Card to resolve, or empty when the session has no card bound.
   final String characterCardId;
 
-  /// Worldbooks to consider, **in host-supplied order** — that order is part of
+  /// Worldbooks to consider, **in host-supplied order** -- that order is part of
   /// the contract because it decides the deterministic flatten order.
   final List<String> worldbookIds;
 
   /// The new user text for this step. Keyword scanning runs against this.
   final String probe;
+
+  /// Absolute directory the host is working in, when it wants the planner to
+  /// resolve the binding.
+  ///
+  /// Normalization and longest-segment matching happen in the planner, so hosts
+  /// send the path as they know it and must not pre-normalize: a host folding
+  /// case on POSIX, where case is significant, would lose real matches.
+  final String? workspacePath;
+
+  /// Host-native workspace identity, when the host has one (DSH does; a Codex
+  /// hook only reports `cwd`). Diagnostics and recognising a moved workspace
+  /// only -- never the lookup key.
+  final String? workspaceId;
+
+  /// Model name for this step, when the host knows it.
+  ///
+  /// This does not replace [budget]. A budget needs `currentEstimate`, which
+  /// only the host can measure because it is counting its own live
+  /// conversation. A model name at most supplies the context window, which is
+  /// why a host with a real token meter should still send a budget: a Codex
+  /// hook reports a model and no counter, DSH reports a counter.
+  final String? model;
 
   /// `"<bookId>:<uid>"` tokens the host already injected in this session.
   final Set<String> alreadyInjected;
@@ -157,9 +228,19 @@ class ResolveInjectionsRequest {
   /// Host override for recall thresholds, or null to use each book's own values.
   final ResolveInjectionsRecall? recall;
 
+  /// True when this request asks the planner to resolve a workspace binding.
+  bool get isWorkspaceForm =>
+      workspacePath != null && workspacePath!.trim().isNotEmpty;
+
   /// True when there is nothing bound at all, so no work is possible.
+  ///
+  /// Only meaningful for the explicit form. A workspace request has not been
+  /// resolved at this point, so "no resources named" says nothing about whether
+  /// anything is bound -- treating it as empty would skip resolution entirely.
   bool get isEmptyBinding =>
-      characterCardId.trim().isEmpty && worldbookIds.isEmpty;
+      !isWorkspaceForm &&
+      characterCardId.trim().isEmpty &&
+      worldbookIds.isEmpty;
 }
 
 /// The rendered card to place in the host's system prompt.
