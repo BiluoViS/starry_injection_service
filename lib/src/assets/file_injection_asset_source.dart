@@ -157,7 +157,21 @@ class FileInjectionAssetSource implements InjectionAssetSource {
     final cached = _cardCache[path];
     final stamp = _stampOf(path);
     if (cached != null && cached.stamp == stamp) return cached.value;
-    final parsed = await _parser.parseCharacterFile(path);
+    // Decode failures are translated rather than allowed to escape. An
+    // untyped FormatException reaches the carrier as a 500, which reads as
+    // "the service is broken" when the truth is "this one file is broken" --
+    // and the host cannot tell the two apart, so it cannot report either.
+    final ParsedCharacterPackage parsed;
+    try {
+      parsed = await _parser.parseCharacterFile(path);
+    } on Object catch (error) {
+      throw InjectionAssetNotFoundException(
+        kind: 'characterCard',
+        id: id,
+        failure: InjectionAssetFailure.undecodable,
+        detail: _decodeDetail(error),
+      );
+    }
     final bundle = CharacterDraftBundle(
       draft: parsed.draft,
       embeddedWorldBook: parsed.embeddedWorldBook,
@@ -174,7 +188,17 @@ class FileInjectionAssetSource implements InjectionAssetSource {
     final cached = _bookCache[path];
     final stamp = _stampOf(path);
     if (cached != null && cached.stamp == stamp) return cached.value;
-    final parsed = await _parser.parseWorldBookFile(path);
+    final ParsedWorldBookPackage parsed;
+    try {
+      parsed = await _parser.parseWorldBookFile(path);
+    } on Object catch (error) {
+      throw InjectionAssetNotFoundException(
+        kind: 'worldbook',
+        id: id,
+        failure: InjectionAssetFailure.undecodable,
+        detail: _decodeDetail(error),
+      );
+    }
     final bundle = WorldBookDraftBundle(
       draft: parsed.draft,
       warnings: parsed.warnings,
@@ -197,11 +221,35 @@ class FileInjectionAssetSource implements InjectionAssetSource {
           ? entry.file
           : p.normalize(p.join(rootDirectory, entry.file));
       if (!File(path).existsSync()) {
-        throw InjectionAssetNotFoundException(kind: kind, id: id);
+        // A declared binding whose file is gone is a different problem from an
+        // id nothing declares: this one points the user at the filesystem, not
+        // at the binding table.
+        throw InjectionAssetNotFoundException(
+          kind: kind,
+          id: id,
+          failure: InjectionAssetFailure.missingFile,
+          detail: path,
+        );
       }
       return path;
     }
-    throw InjectionAssetNotFoundException(kind: kind, id: id);
+    throw InjectionAssetNotFoundException(
+      kind: kind,
+      id: id,
+      failure: InjectionAssetFailure.unbound,
+    );
+  }
+
+  /// A one-line decoder detail.
+  ///
+  /// Kept short and stripped of newlines so it stays readable in a diagnostic
+  /// row; the file contents are never included, only the decoder complaint.
+  static String _decodeDetail(Object error) {
+    final text = error is FormatException
+        ? (error.message.isEmpty ? error.toString() : error.message)
+        : error.toString();
+    final line = text.split(RegExp(r'[\r\n]')).first.trim();
+    return line.length > 160 ? '${line.substring(0, 157)}...' : line;
   }
 
   String _stampOf(String path) {

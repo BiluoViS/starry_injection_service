@@ -38,6 +38,13 @@ class InjectionHttpResponse {
 
 /// Runs one resolve call, mapping typed failures onto status codes.
 ///
+/// 400 malformed input, 401 not signed in, 404 unbound id or missing file,
+/// 422 an asset that exists but cannot be decoded. Each carries a distinct
+/// `error` code so a host can report which of the four it hit rather than
+/// guessing. Unexpected errors are still *not* swallowed -- the carrier turns
+/// them into 500, because a silent 200 with an empty plan would look to the
+/// host exactly like "nothing to inject" and hide the bug.
+///
 /// Returns 400 for malformed input, 404 for unknown assets, 200 otherwise.
 /// Unexpected errors are *not* swallowed here — the carrier turns them into 500,
 /// because a silent 200 with an empty plan would look to the host exactly like
@@ -68,9 +75,21 @@ Future<InjectionHttpResponse> handleResolve(
       'message': error.message,
     });
   } on InjectionAssetNotFoundException catch (error) {
-    return InjectionHttpResponse(404, <String, dynamic>{
-      'error': 'not_found',
+    // Four outcomes have to stay distinguishable, because each sends the user
+    // somewhere different. An unbound id is a binding-table problem (404); a
+    // missing file is a filesystem problem (404 with its own code); an
+    // undecodable file is a content problem and NOT a 404 -- the asset is
+    // there. It is also not a 500: the service is fine, one file is not.
+    // Reporting it as either would send the user hunting for the wrong thing,
+    // which is exactly what the previous behaviour did -- a corrupt card
+    // surfaced as `unknown characterCard`, i.e. "it was deleted".
+    final status =
+        error.failure == InjectionAssetFailure.undecodable ? 422 : 404;
+    return InjectionHttpResponse(status, <String, dynamic>{
+      'error': error.errorCode,
       'message': error.message,
+      'assetKind': error.kind,
+      'assetId': error.id,
     });
   }
 }

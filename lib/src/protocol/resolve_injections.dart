@@ -213,18 +213,46 @@ class ResolvedEntry {
   };
 }
 
+/// Why a resolve produced what it produced.
+///
+/// Exists because an empty result has two very different causes that the wire
+/// shape could not previously tell apart: nothing is bound to this workspace,
+/// versus something is bound and no entry matched this turn. The first is a
+/// configuration state worth surfacing in a diagnostics row; the second is
+/// normal operation. Without this field a host reporting "no injection" cannot
+/// say which, so a never-configured binding looks identical to a working one.
+enum ResolveOutcome {
+  /// Nothing was bound, so no lookup was attempted.
+  noBinding,
+
+  /// Assets were resolved. [ResolveInjectionsResult.entries] may still be empty
+  /// when no entry matched the probe.
+  resolved,
+}
+
 /// A successful resolve result.
 class ResolveInjectionsResult {
-  const ResolveInjectionsResult({this.card, this.entries = const []});
+  const ResolveInjectionsResult({
+    this.card,
+    this.entries = const [],
+    this.outcome = ResolveOutcome.resolved,
+  });
 
-  static const ResolveInjectionsResult empty = ResolveInjectionsResult();
+  /// The "nothing was bound" answer. Distinct from a resolved-but-empty result.
+  static const ResolveInjectionsResult empty = ResolveInjectionsResult(
+    outcome: ResolveOutcome.noBinding,
+  );
 
   final ResolvedCard? card;
   final List<ResolvedEntry> entries;
 
+  /// Whether anything was bound at all.
+  final ResolveOutcome outcome;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
     'card': card?.toJson(),
     'entries': entries.map((entry) => entry.toJson()).toList(growable: false),
+    'outcome': outcome.name,
   };
 }
 
@@ -238,19 +266,72 @@ class InjectionProtocolException implements Exception {
   String toString() => 'InjectionProtocolException: $message';
 }
 
-/// A referenced asset does not exist. Surfaces as HTTP 404.
+/// Why a referenced asset could not be produced.
+///
+/// The distinction is not cosmetic. "The binding names an id that does not
+/// exist" sends the user to the binding table; "the file the binding points at
+/// is gone" sends them to the filesystem; "the file is there but unreadable"
+/// sends them to the file contents. Collapsing all three into one message makes
+/// two of the three answers a wild goose chase -- and the earlier behaviour did
+/// exactly that, reporting a corrupt card as `unknown characterCard`, which
+/// reads as "the card was deleted".
+enum InjectionAssetFailure {
+  /// No binding declares this id.
+  unbound,
+
+  /// A binding declares the id, but the file it points at is missing.
+  missingFile,
+
+  /// The file exists and cannot be decoded.
+  undecodable,
+}
+
+/// A referenced asset could not be produced.
 ///
 /// Never silently substituted with a default: a host asking for a card or book
 /// that is gone has stale bindings, and quietly injecting something else would
 /// put unrequested content in front of the model.
 class InjectionAssetNotFoundException implements Exception {
-  const InjectionAssetNotFoundException({required this.kind, required this.id});
+  const InjectionAssetNotFoundException({
+    required this.kind,
+    required this.id,
+    this.failure = InjectionAssetFailure.unbound,
+    this.detail,
+  });
 
   /// `'characterCard'` or `'worldbook'`.
   final String kind;
   final String id;
 
-  String get message => 'unknown $kind: $id';
+  /// Which of the three asset failures this is.
+  final InjectionAssetFailure failure;
+
+  /// Decoder or filesystem detail, when there is one worth reporting.
+  final String? detail;
+
+  String get message {
+    final suffix = detail == null ? '' : ': $detail';
+    switch (failure) {
+      case InjectionAssetFailure.unbound:
+        return 'unknown $kind: $id';
+      case InjectionAssetFailure.missingFile:
+        return 'the file bound to $kind $id is missing$suffix';
+      case InjectionAssetFailure.undecodable:
+        return 'the file bound to $kind $id could not be decoded$suffix';
+    }
+  }
+
+  /// Machine-readable code the host branches on.
+  String get errorCode {
+    switch (failure) {
+      case InjectionAssetFailure.unbound:
+        return 'not_found';
+      case InjectionAssetFailure.missingFile:
+        return 'asset_file_missing';
+      case InjectionAssetFailure.undecodable:
+        return 'asset_undecodable';
+    }
+  }
 
   @override
   String toString() => 'InjectionAssetNotFoundException: $message';
