@@ -1,0 +1,10 @@
+{
+  "cards": [
+    { "id": "michele-lee", "file": "michele-lee.card.json" }
+  ],
+  "worldbooks": [
+    { "id": "klbq-worldview-core", "file": "klbq-worldview-core.worldbook.json" },
+    { "id": "klbq-factions", "file": "klbq-factions.worldbook.json" },
+    { "id": "klbq-collapse", "file": "klbq-collapse.worldbook.json" }
+  ]
+}

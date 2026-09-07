@@ -1,0 +1,350 @@
+// Loopback HTTP carrier for the resolve endpoint.
+//
+// Split into two pieces on purpose:
+//   * `handleResolve` — a pure request-map -> (status, body) function, so the
+//     protocol can be tested and reused without a socket;
+//   * `StarryLocalInjectionServer` — binds `dart:io`, checks auth, writes the
+//     discovery file.
+//
+// The Flutter app will drive the same class (it has `dart:io` too) or call
+// `handleResolve` from a carrier of its own; either way the business rules stay
+// in one place. That split is also why fault injection lives in `bin/`, not here:
+// a test hook inside the handler would ship inside the app.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../application/injection_resolver.dart';
+import '../protocol/health.dart';
+import '../protocol/resolve_injections.dart';
+
+/// The injection endpoint path.
+const String resolveInjectionsPath = '/v1/injections:resolve';
+
+/// Protocol version, echoed in `X-Starry-Api-Version`.
+const String starryApiVersion = '1';
+
+/// Largest request body accepted, so a runaway caller cannot exhaust memory.
+const int maxRequestBodyBytes = 1 << 20;
+
+/// A status code plus JSON body, ready to write.
+class InjectionHttpResponse {
+  const InjectionHttpResponse(this.statusCode, this.body);
+
+  final int statusCode;
+  final Map<String, dynamic> body;
+}
+
+/// Runs one resolve call, mapping typed failures onto status codes.
+///
+/// Returns 400 for malformed input, 404 for unknown assets, 200 otherwise.
+/// Unexpected errors are *not* swallowed here — the carrier turns them into 500,
+/// because a silent 200 with an empty plan would look to the host exactly like
+/// "nothing to inject" and hide the bug.
+Future<InjectionHttpResponse> handleResolve(
+  Map<String, dynamic> json,
+  InjectionResolver resolver,
+) async {
+  final ResolveInjectionsRequest request;
+  try {
+    request = ResolveInjectionsRequest.fromJson(json);
+  } on InjectionProtocolException catch (error) {
+    return InjectionHttpResponse(400, <String, dynamic>{
+      'error': 'bad_request',
+      'message': error.message,
+    });
+  }
+
+  try {
+    final result = await resolver.resolve(request);
+    return InjectionHttpResponse(200, result.toJson());
+  } on InjectionNotSignedInException catch (error) {
+    // 401, not 404: the assets were never looked up, so claiming the card is
+    // missing would send the user hunting for a deleted asset instead of
+    // signing in. The host fails open either way; only the log differs.
+    return InjectionHttpResponse(401, <String, dynamic>{
+      'error': 'not_signed_in',
+      'message': error.message,
+    });
+  } on InjectionAssetNotFoundException catch (error) {
+    return InjectionHttpResponse(404, <String, dynamic>{
+      'error': 'not_found',
+      'message': error.message,
+    });
+  }
+}
+
+/// Optional hook for the development carrier to distort responses.
+///
+/// Production callers leave this null; `bin/serve.dart` uses it to exercise the
+/// host's fail-open paths without the real handler ever producing bad output.
+typedef ResponseInterceptor =
+    Future<InjectionHttpResponse?> Function(InjectionHttpResponse response);
+
+/// The loopback HTTP server.
+class StarryLocalInjectionServer {
+  StarryLocalInjectionServer({
+    required this.resolver,
+    required this.apiKey,
+    this.port = 44777,
+    this.interceptor,
+    InjectionHealthSource? healthSource,
+    void Function(String message)? logger,
+  }) : healthSource = healthSource ?? const _AlwaysReadyHealthSource(),
+       _log = logger ?? _noopLog;
+
+  final InjectionResolver resolver;
+  final String apiKey;
+  final int port;
+  final ResponseInterceptor? interceptor;
+
+  /// Answers `GET /v1/health`.
+  ///
+  /// Defaults to a fixed `ready`, which is the truth for a carrier whose assets
+  /// come from the filesystem: there is no session to be signed out of. A host
+  /// with accounts supplies its own.
+  final InjectionHealthSource healthSource;
+
+  final void Function(String message) _log;
+
+  HttpServer? _server;
+
+  /// The port actually bound (differs from [port] only when [port] is 0).
+  int get boundPort => _server?.port ?? port;
+
+  bool get isRunning => _server != null;
+
+  Future<void> start() async {
+    if (_server != null) return;
+    // InternetAddress.loopbackIPv4 only: this service must never be reachable
+    // off-box, and binding "any" would expose a user's cards to the network.
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    _server = server;
+    server.listen(_handle, onError: (Object error) => _log('socket error'));
+  }
+
+  Future<void> stop() async {
+    final server = _server;
+    _server = null;
+    await server?.close(force: true);
+  }
+
+  Future<void> _handle(HttpRequest request) async {
+    final started = DateTime.now();
+    var status = 500;
+    try {
+      final response = await _route(request);
+      final effective = await interceptor?.call(response) ?? response;
+      status = effective.statusCode;
+      request.response
+        ..statusCode = effective.statusCode
+        ..headers.contentType = ContentType.json
+        ..headers.set('X-Starry-Api-Version', starryApiVersion)
+        ..write(jsonEncode(effective.body));
+      _logRequest(request, effective, started);
+    } catch (error) {
+      // Deliberately terse: an error path must not echo card or worldbook text.
+      _log('unhandled error while serving ${request.uri.path}');
+      request.response
+        ..statusCode = status
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(<String, dynamic>{'error': 'internal'}));
+    } finally {
+      await request.response.close();
+    }
+  }
+
+  /// One structured line per request, carrying shapes and counts but no content.
+  ///
+  /// Everything logged is metadata: the number of books asked for, how many
+  /// entries came back, the status and the latency. Deliberately absent are the
+  /// probe text, card text, worldbook text, asset ids and the API key — this log
+  /// is meant to be safe to read over someone's shoulder or paste into a bug
+  /// report, and an operator debugging "why did nothing inject" needs the counts,
+  /// not the private prose.
+  void _logRequest(
+    HttpRequest request,
+    InjectionHttpResponse response,
+    DateTime started,
+  ) {
+    final elapsedMs = DateTime.now().difference(started).inMilliseconds;
+    final body = response.body;
+    final entries = body['entries'];
+    final fields = <String>[
+      'method=${request.method}',
+      'path=${request.uri.path}',
+      'status=${response.statusCode}',
+      'ms=$elapsedMs',
+      if (response.statusCode == 200 && body.containsKey('card'))
+        'card=${body['card'] != null}',
+      if (entries is List) 'entries=${entries.length}',
+      // The health status is metadata of the same kind as the counts above:
+      // whether an account is bound, not who it is.
+      if (body['status'] != null) 'health=${body['status']}',
+      if (response.statusCode != 200 && body['error'] != null)
+        'error=${body['error']}',
+    ];
+    _log('starry-injection ${fields.join(' ')}');
+  }
+
+  Future<InjectionHttpResponse> _route(HttpRequest request) async {
+    final path = request.uri.path;
+    if (path != resolveInjectionsPath && path != healthPath) {
+      return const InjectionHttpResponse(404, <String, dynamic>{
+        'error': 'not_found',
+        'message': 'unknown path',
+      });
+    }
+
+    final expectedMethod = path == healthPath ? 'GET' : 'POST';
+    if (request.method != expectedMethod) {
+      return const InjectionHttpResponse(405, <String, dynamic>{
+        'error': 'method_not_allowed',
+      });
+    }
+
+    // Version before auth: a version mismatch means the caller speaks a
+    // different protocol, and reporting that is more useful than a 401 that
+    // suggests a bad key.
+    if (request.headers.value('X-Starry-Api-Version') != starryApiVersion) {
+      return const InjectionHttpResponse(400, <String, dynamic>{
+        'error': 'bad_request',
+        'message': 'unsupported or missing X-Starry-Api-Version',
+      });
+    }
+    if (request.headers.value('Authorization') != 'Bearer $apiKey') {
+      return const InjectionHttpResponse(401, <String, dynamic>{
+        'error': 'unauthorized',
+      });
+    }
+
+    // Health carries no body, so the JSON content type and size checks below
+    // would reject a perfectly well-formed probe.
+    if (path == healthPath) {
+      final health = await healthSource.health();
+      return InjectionHttpResponse(200, health.toJson());
+    }
+
+    // The body must actually be JSON. A caller sending form-encoded or plain text
+    // is speaking a different protocol, and saying so beats letting `jsonDecode`
+    // fail later with a vaguer message.
+    if (!_isJsonContentType(request.headers.contentType)) {
+      return const InjectionHttpResponse(400, <String, dynamic>{
+        'error': 'bad_request',
+        'message': 'Content-Type must be application/json',
+      });
+    }
+
+    final declared = request.headers.contentLength;
+    if (declared > maxRequestBodyBytes) {
+      await _drain(request);
+      return const InjectionHttpResponse(413, <String, dynamic>{
+        'error': 'payload_too_large',
+      });
+    }
+
+    final body = await _readBody(request);
+    if (body == null) {
+      return const InjectionHttpResponse(413, <String, dynamic>{
+        'error': 'payload_too_large',
+      });
+    }
+
+    if (body.trim().isEmpty) {
+      // An absent body is a caller bug, not "an empty request": answering 200
+      // with an empty plan would make a broken host look like a host with
+      // nothing bound, and that is exactly the kind of silent failure the
+      // previous mock-based setup suffered from.
+      return const InjectionHttpResponse(400, <String, dynamic>{
+        'error': 'bad_request',
+        'message': 'body is required',
+      });
+    }
+
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(body);
+    } on FormatException {
+      return const InjectionHttpResponse(400, <String, dynamic>{
+        'error': 'bad_request',
+        'message': 'body is not valid JSON',
+      });
+    }
+    if (decoded is! Map) {
+      return const InjectionHttpResponse(400, <String, dynamic>{
+        'error': 'bad_request',
+        'message': 'body must be a JSON object',
+      });
+    }
+
+    return handleResolve(Map<String, dynamic>.from(decoded), resolver);
+  }
+
+  /// Reads the body, refusing to *buffer* more than [maxRequestBodyBytes].
+  ///
+  /// Once the cap is passed the remaining bytes are still consumed but discarded:
+  /// closing the response while the client is mid-upload resets the connection,
+  /// and the caller would see a transport error instead of the 413 that tells it
+  /// what actually went wrong. Memory stays bounded because nothing past the cap
+  /// is retained.
+  Future<String?> _readBody(HttpRequest request) async {
+    final chunks = <List<int>>[];
+    var total = 0;
+    var overflowed = false;
+    await for (final chunk in request) {
+      total += chunk.length;
+      if (total > maxRequestBodyBytes) {
+        overflowed = true;
+        chunks.clear();
+        continue;
+      }
+      chunks.add(chunk);
+    }
+    if (overflowed) return null;
+    return utf8.decode(chunks.expand((chunk) => chunk).toList());
+  }
+
+  /// Consumes and discards a request body we have already decided to reject.
+  Future<void> _drain(HttpRequest request) async {
+    try {
+      await request.drain<void>();
+    } catch (_) {
+      // The caller may have hung up already; nothing to recover.
+    }
+  }
+
+  /// Whether the declared media type is JSON.
+  ///
+  /// Only the media type is inspected; parameters such as `charset=utf-8` are
+  /// accepted, since well-behaved clients routinely send them.
+  static bool _isJsonContentType(ContentType? type) {
+    if (type == null) return false;
+    return type.mimeType.toLowerCase() == 'application/json';
+  }
+
+  static void _noopLog(String message) {}
+}
+
+/// Reports `ready` unconditionally, with no assets declared.
+///
+/// The fallback for a carrier that has no account to be signed out of: the only
+/// way it can fail to serve is by not running, which a host observes as a
+/// refused connection rather than as a status.
+///
+/// The zero counts are why this is only a fallback. A carrier that does know how
+/// many assets it holds should pass its own source, otherwise a host renders
+/// "connected, library empty" over a perfectly well-stocked binding — advice to
+/// go import something the user already has.
+class _AlwaysReadyHealthSource implements InjectionHealthSource {
+  const _AlwaysReadyHealthSource();
+
+  @override
+  Future<InjectionHealth> health() async => const InjectionHealth.ready(
+    account: InjectionHealthAccount(
+      displayName: 'local',
+      accountRef: 'local',
+    ),
+    assets: InjectionHealthAssets(characterCards: 0, worldbooks: 0),
+  );
+}

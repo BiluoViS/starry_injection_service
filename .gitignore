@@ -1,0 +1,23 @@
+# Dart tooling
+.dart_tool/
+.packages
+build/
+
+# A package (not an app), so the lockfile is not pinned: it would only
+# constrain consumers without protecting anyone.
+pubspec.lock
+
+# Editors
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local run artifacts. The service writes the machine's endpoint.json outside the
+# repo, but ad-hoc diagnostic output has landed here before and must never be
+# committed: it can contain probe text and card contents.
+*.log
+.verify_out.txt*

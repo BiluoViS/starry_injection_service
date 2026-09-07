@@ -1,0 +1,26 @@
+name: starry_injection_service
+description: >-
+  Starry's local injection service: the single implementation of the
+  `/v1/injections:resolve` endpoint. Answers "what should be injected for this
+  turn" by translating external assets to Starry canonical
+  (starry_character_card_codec) and then delegating all selection, ordering and
+  budget admission to the prompt core (starry_prompt_compiler). The service
+  layer never re-implements matching, sorting or trimming.
+version: 0.1.0-dev
+publish_to: none
+
+environment:
+  sdk: ^3.9.2
+
+dependencies:
+  path: ^1.9.0
+  starry_character_card_codec:
+    path: ../starry_character_card_codec
+  starry_domain_entities:
+    path: ../starry_domain_entities
+  starry_prompt_compiler:
+    path: ../Starry-Prompt-Compiler
+
+dev_dependencies:
+  lints: ^5.1.1
+  test: ^1.25.0

@@ -1,0 +1,341 @@
+// Wire protocol for `POST /v1/injections:resolve`.
+//
+// This is the only endpoint the service exposes. The host (a plugin, or the
+// Flutter app itself) asks *what* should be injected for this turn; it never
+// hands over the conversation and never asks the core to rewrite a request.
+//
+// Deliberately absent from the request: the message history. The host probes
+// with just the new user text (`probe`) and tells us what it already injected
+// (`alreadyInjected`), because durable hosts keep injected content in their own
+// log — re-sending it every turn would make the core the source of truth for a
+// transcript it must not own.
+
+/// Per-request identity of one injected entry: `"<bookId>:<uid>"`.
+///
+/// The host stores this token alongside the content it wrote to its log, then
+/// echoes the set back on the next turn so the same entry is not injected twice.
+String injectionToken(String bookId, String uid) => '$bookId:$uid';
+
+/// The host's token budget for this step, in the host's own yardstick.
+///
+/// The core never guesses the host's tokenizer: `charsPerToken` and the two
+/// overheads come from the caller, so a host with a different measurement can
+/// stay accurate without changing the core.
+class ResolveInjectionsBudget {
+  const ResolveInjectionsBudget({
+    required this.contextWindow,
+    required this.currentEstimate,
+    this.injectRatio = 0.7,
+    this.charsPerToken = 4,
+    this.blockOverhead = 4,
+    this.messageOverhead = 4,
+  });
+
+  factory ResolveInjectionsBudget.fromJson(Map<String, dynamic> json) {
+    return ResolveInjectionsBudget(
+      contextWindow: _requirePositiveInt(json, 'contextWindow'),
+      currentEstimate: _requireNonNegativeInt(json, 'currentEstimate'),
+      injectRatio: _optionalRatio(json, 'injectRatio') ?? 0.7,
+      charsPerToken: _optionalPositiveInt(json, 'charsPerToken') ?? 4,
+      blockOverhead: _optionalNonNegativeInt(json, 'blockOverhead') ?? 4,
+      messageOverhead: _optionalNonNegativeInt(json, 'messageOverhead') ?? 4,
+    );
+  }
+
+  final int contextWindow;
+  final int currentEstimate;
+  final double injectRatio;
+  final int charsPerToken;
+  final int blockOverhead;
+  final int messageOverhead;
+
+  /// Tokens still available for injected content, never negative.
+  int get availableTokens {
+    final cap = (contextWindow * injectRatio).floor();
+    final remaining = cap - currentEstimate;
+    return remaining < 0 ? 0 : remaining;
+  }
+}
+
+/// Host override for lexical recall **thresholds**.
+///
+/// There is deliberately no `enabled` field. Recall is not a feature to switch on
+/// — it is the fix for keyword matching being broken in Chinese, where an author's
+/// key 「米雪儿的父亲」 never fires for 「你父亲怎么了」 because `contains` cannot
+/// see the shared substring. A host asking to turn that off would be asking for
+/// incorrect matching, and since the symptom is a *missing* injection, nobody
+/// would ever notice it had been turned off.
+///
+/// What remains tunable is *how wide* recall reaches, which is a legitimate
+/// per-deployment judgment: [minScore] filters near-zero noise and
+/// [maxCandidates] caps how many recall-only entries one turn may add. Omitted
+/// fields fall back to the book-level values.
+class ResolveInjectionsRecall {
+  const ResolveInjectionsRecall({this.minScore, this.maxCandidates});
+
+  factory ResolveInjectionsRecall.fromJson(Map<String, dynamic> json) {
+    final rawScore = json['minScore'];
+    if (rawScore != null && rawScore is! num) {
+      throw const InjectionProtocolException('recall.minScore must be a number');
+    }
+    if (rawScore is num && rawScore < 0) {
+      throw const InjectionProtocolException('recall.minScore must be >= 0');
+    }
+    // A stale `enabled` is rejected rather than ignored. Silently accepting it
+    // would let a host believe it had disabled recall while entries kept being
+    // injected — the failure would look like the service ignoring the contract.
+    if (json.containsKey('enabled')) {
+      throw const InjectionProtocolException(
+        'recall.enabled was removed: lexical recall always runs, since it fixes '
+        'Chinese keyword matching rather than adding an optional feature. Use '
+        'recall.minScore / recall.maxCandidates to tune reach.',
+      );
+    }
+    return ResolveInjectionsRecall(
+      minScore: (rawScore as num?)?.toDouble(),
+      maxCandidates: _optionalNonNegativeInt(json, 'maxCandidates'),
+    );
+  }
+
+  final double? minScore;
+  final int? maxCandidates;
+}
+
+/// A resolve request, already validated into typed form.
+class ResolveInjectionsRequest {
+  const ResolveInjectionsRequest({
+    required this.characterCardId,
+    required this.worldbookIds,
+    required this.probe,
+    this.alreadyInjected = const <String>{},
+    this.budget,
+    this.recall,
+  });
+
+  factory ResolveInjectionsRequest.fromJson(Map<String, dynamic> json) {
+    final rawBudget = json['budget'];
+    if (rawBudget != null && rawBudget is! Map) {
+      throw const InjectionProtocolException('budget must be an object');
+    }
+    final rawRecall = json['recall'];
+    if (rawRecall != null && rawRecall is! Map) {
+      throw const InjectionProtocolException('recall must be an object');
+    }
+    return ResolveInjectionsRequest(
+      characterCardId: _optionalString(json, 'characterCardId') ?? '',
+      worldbookIds: _stringList(json, 'worldbookIds'),
+      probe: _optionalString(json, 'probe') ?? '',
+      alreadyInjected: _stringList(json, 'alreadyInjected').toSet(),
+      budget: rawBudget == null
+          ? null
+          : ResolveInjectionsBudget.fromJson(
+              Map<String, dynamic>.from(rawBudget as Map),
+            ),
+      recall: rawRecall == null
+          ? null
+          : ResolveInjectionsRecall.fromJson(
+              Map<String, dynamic>.from(rawRecall as Map),
+            ),
+    );
+  }
+
+  /// Card to resolve, or empty when the session has no card bound.
+  final String characterCardId;
+
+  /// Worldbooks to consider, **in host-supplied order** — that order is part of
+  /// the contract because it decides the deterministic flatten order.
+  final List<String> worldbookIds;
+
+  /// The new user text for this step. Keyword scanning runs against this.
+  final String probe;
+
+  /// `"<bookId>:<uid>"` tokens the host already injected in this session.
+  final Set<String> alreadyInjected;
+
+  final ResolveInjectionsBudget? budget;
+
+  /// Host override for recall thresholds, or null to use each book's own values.
+  final ResolveInjectionsRecall? recall;
+
+  /// True when there is nothing bound at all, so no work is possible.
+  bool get isEmptyBinding =>
+      characterCardId.trim().isEmpty && worldbookIds.isEmpty;
+}
+
+/// The rendered card to place in the host's system prompt.
+class ResolvedCard {
+  const ResolvedCard({required this.name, required this.systemText});
+
+  final String name;
+  final String systemText;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'name': name,
+    'systemText': systemText,
+  };
+}
+
+/// One entry the host should inject, already ordered and budget-admitted.
+///
+/// There is intentionally no `trimmed` flag. Budget admission is all-or-nothing:
+/// `WorldInfoBudgetAdmissionService` either retains an entry whole or drops it,
+/// and never edits `contentTemplate`. A flag that is structurally always `false`
+/// is worse than no flag — hosts would branch on it and trust a guarantee the
+/// core does not make. If partial admission is ever introduced, it needs its own
+/// explicit shape (original length, retained length) rather than a lone boolean.
+class ResolvedEntry {
+  const ResolvedEntry({
+    required this.book,
+    required this.uid,
+    required this.content,
+    required this.insertionOrder,
+    this.key,
+  });
+
+  final String book;
+
+  /// Free-form entry identity, always a String — numeric-looking (`"5"`) or
+  /// symbolic (`"intro-a"`). Combined with [book] it forms the host's dedupe
+  /// token, so the host must compare it as text and never parse it as a number.
+  final String uid;
+  final String content;
+  final int insertionOrder;
+
+  /// The primary key that fired, or `null` for always-on (constant) entries.
+  final String? key;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'book': book,
+    'uid': uid,
+    if (key != null) 'key': key,
+    'content': content,
+    'insertionOrder': insertionOrder,
+  };
+}
+
+/// A successful resolve result.
+class ResolveInjectionsResult {
+  const ResolveInjectionsResult({this.card, this.entries = const []});
+
+  static const ResolveInjectionsResult empty = ResolveInjectionsResult();
+
+  final ResolvedCard? card;
+  final List<ResolvedEntry> entries;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'card': card?.toJson(),
+    'entries': entries.map((entry) => entry.toJson()).toList(growable: false),
+  };
+}
+
+/// A malformed request body. Surfaces as HTTP 400.
+class InjectionProtocolException implements Exception {
+  const InjectionProtocolException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'InjectionProtocolException: $message';
+}
+
+/// A referenced asset does not exist. Surfaces as HTTP 404.
+///
+/// Never silently substituted with a default: a host asking for a card or book
+/// that is gone has stale bindings, and quietly injecting something else would
+/// put unrequested content in front of the model.
+class InjectionAssetNotFoundException implements Exception {
+  const InjectionAssetNotFoundException({required this.kind, required this.id});
+
+  /// `'characterCard'` or `'worldbook'`.
+  final String kind;
+  final String id;
+
+  String get message => 'unknown $kind: $id';
+
+  @override
+  String toString() => 'InjectionAssetNotFoundException: $message';
+}
+
+List<String> _stringList(Map<String, dynamic> json, String field) {
+  final raw = json[field];
+  if (raw == null) return const <String>[];
+  if (raw is! List) {
+    throw InjectionProtocolException('$field must be an array');
+  }
+  final items = <String>[];
+  for (final item in raw) {
+    if (item is! String) {
+      throw InjectionProtocolException('$field must contain only strings');
+    }
+    final trimmed = item.trim();
+    if (trimmed.isEmpty) continue;
+    if (!items.contains(trimmed)) items.add(trimmed);
+  }
+  return List<String>.unmodifiable(items);
+}
+
+String? _optionalString(Map<String, dynamic> json, String field) {
+  final raw = json[field];
+  if (raw == null) return null;
+  if (raw is! String) {
+    throw InjectionProtocolException('$field must be a string');
+  }
+  return raw;
+}
+
+int _requirePositiveInt(Map<String, dynamic> json, String field) {
+  final value = _optionalPositiveInt(json, field);
+  if (value == null) {
+    throw InjectionProtocolException('budget.$field is required');
+  }
+  return value;
+}
+
+int _requireNonNegativeInt(Map<String, dynamic> json, String field) {
+  final value = _optionalNonNegativeInt(json, field);
+  if (value == null) {
+    throw InjectionProtocolException('budget.$field is required');
+  }
+  return value;
+}
+
+int? _optionalPositiveInt(Map<String, dynamic> json, String field) {
+  final value = _optionalNonNegativeInt(json, field);
+  if (value == null) return null;
+  if (value <= 0) {
+    throw InjectionProtocolException('budget.$field must be > 0');
+  }
+  return value;
+}
+
+int? _optionalNonNegativeInt(Map<String, dynamic> json, String field) {
+  final raw = json[field];
+  if (raw == null) return null;
+  if (raw is int) {
+    if (raw < 0) {
+      throw InjectionProtocolException('budget.$field must be >= 0');
+    }
+    return raw;
+  }
+  if (raw is num && raw == raw.roundToDouble()) {
+    final rounded = raw.toInt();
+    if (rounded < 0) {
+      throw InjectionProtocolException('budget.$field must be >= 0');
+    }
+    return rounded;
+  }
+  throw InjectionProtocolException('budget.$field must be an integer');
+}
+
+double? _optionalRatio(Map<String, dynamic> json, String field) {
+  final raw = json[field];
+  if (raw == null) return null;
+  if (raw is! num) {
+    throw InjectionProtocolException('budget.$field must be a number');
+  }
+  final value = raw.toDouble();
+  if (value <= 0 || value > 1) {
+    throw InjectionProtocolException('budget.$field must be in (0, 1]');
+  }
+  return value;
+}

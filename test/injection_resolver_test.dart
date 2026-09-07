@@ -1,0 +1,1128 @@
+// Resolver unit tests over a synthetic in-memory asset source.
+//
+// These pin the rules the service layer owns: host-order flattening, dedupe
+// timing, empty-binding short-circuit, not-found propagation and determinism.
+// Matching semantics themselves belong to the compiler and are tested there;
+// what is verified here is that the service *delegates* rather than reimplements
+// (the old Node mock's plain-substring matcher is exactly the drift this guards).
+
+import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_injection_service/starry_injection_service.dart';
+import 'package:test/test.dart';
+
+import 'support/fake_asset_source.dart';
+import 'support/test_entries.dart';
+
+void main() {
+  final now = DateTime.utc(2026, 1, 1);
+
+  ResolveInjectionsRequest request({
+    String card = '',
+    List<String> books = const <String>['book-a'],
+    String probe = '',
+    Set<String> alreadyInjected = const <String>{},
+    ResolveInjectionsBudget? budget,
+  }) {
+    return ResolveInjectionsRequest(
+      characterCardId: card,
+      worldbookIds: books,
+      probe: probe,
+      alreadyInjected: alreadyInjected,
+      budget: budget,
+    );
+  }
+
+  group('binding handling', () {
+    test('empty binding short-circuits without touching storage', () async {
+      final source = FakeAssetSource();
+      final resolver = InjectionResolver(assetSource: source);
+
+      final result = await resolver.resolve(
+        request(card: '', books: const <String>[]),
+      );
+
+      expect(result.card, isNull);
+      expect(result.entries, isEmpty);
+      expect(source.loadCount, 0, reason: 'no assets should be read');
+    });
+
+    test('unknown card propagates as not-found', () async {
+      final resolver = InjectionResolver(assetSource: FakeAssetSource());
+      await expectLater(
+        resolver.resolve(request(card: 'ghost', books: const <String>[])),
+        throwsA(isA<InjectionAssetNotFoundException>()),
+      );
+    });
+
+    test('unknown worldbook propagates as not-found', () async {
+      final resolver = InjectionResolver(assetSource: FakeAssetSource());
+      await expectLater(
+        resolver.resolve(request(books: const <String>['ghost-book'])),
+        throwsA(isA<InjectionAssetNotFoundException>()),
+      );
+    });
+
+    test('card renders even when no entry matches', () async {
+      final source = FakeAssetSource(
+        cards: <String, Character>{
+          'card-a': testCard(name: 'Aria', description: 'a guide', now: now),
+        },
+        books: <String, Worldbook>{
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            entries: [
+              testEntry(uid: '1', keys: <String>['dragon']),
+            ],
+          ),
+        },
+      );
+      final resolver = InjectionResolver(assetSource: source);
+
+      final result = await resolver.resolve(
+        request(card: 'card-a', probe: 'hello there'),
+      );
+
+      expect(result.card?.name, 'Aria');
+      expect(result.entries, isEmpty);
+    });
+  });
+
+  group('matching delegation', () {
+    test('constant entries inject with no matched key', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: '1', keys: const <String>[], constant: true),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(request(probe: 'anything'));
+
+      expect(result.entries, hasLength(1));
+      expect(result.entries.single.uid, '1');
+      expect(result.entries.single.key, isNull);
+    });
+
+    test('keyword hits report the key verbatim from the entry', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: '7', keys: <String>['Dragon']),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(request(probe: 'about a DRAGON'));
+
+      expect(result.entries.single.key, 'Dragon');
+    });
+
+    test('matchWholeWords is honored, proving compiler rules apply', () async {
+      // A plain-substring implementation would match "dragonfly"; the compiler's
+      // whole-word rule must not.
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: '1',
+                  keys: <String>['dragon'],
+                  matchWholeWords: true,
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+
+      expect(
+        (await resolver.resolve(request(probe: 'a dragonfly'))).entries,
+        isEmpty,
+      );
+      expect(
+        (await resolver.resolve(request(probe: 'a dragon here'))).entries,
+        hasLength(1),
+      );
+    });
+
+    test('all four selectiveLogic branches survive the service path', () async {
+      // The truth tables themselves belong to the compiler and are exercised
+      // there. What is checked here is thinner but not redundant: that the
+      // resolver's asset conversion carries `selectiveLogic` and the secondary
+      // keys through at all. A silent drop would degrade every branch to
+      // AND_ANY — entries would still inject, so nothing would look broken, and
+      // a veto the author relied on would quietly stop applying.
+      Future<int> hits({
+        required int logic,
+        required String probe,
+      }) async {
+        final resolver = InjectionResolver(
+          assetSource: FakeAssetSource(
+            books: <String, Worldbook>{
+              'book-a': testBook(
+                id: 'book-a',
+                now: now,
+                entries: [
+                  testEntry(
+                    uid: '1',
+                    keys: <String>['dragon'],
+                    secondaryKeys: <String>['friendly', 'ancient'],
+                    selective: true,
+                    selectiveLogic: logic,
+                  ),
+                ],
+              ),
+            },
+          ),
+        );
+        return (await resolver.resolve(request(probe: probe))).entries.length;
+      }
+
+      // AND_ANY(0): primary plus at least one secondary.
+      expect(await hits(logic: 0, probe: 'a friendly dragon'), 1);
+      expect(await hits(logic: 0, probe: 'an angry dragon'), 0);
+
+      // NOT_ALL(1): primary, but not every secondary present.
+      expect(await hits(logic: 1, probe: 'a friendly dragon'), 1);
+      expect(await hits(logic: 1, probe: 'a friendly ancient dragon'), 0);
+
+      // NOT_ANY(2): primary with no secondary at all.
+      expect(await hits(logic: 2, probe: 'an angry dragon'), 1);
+      expect(await hits(logic: 2, probe: 'a friendly dragon'), 0);
+
+      // AND_ALL(3): primary plus every secondary.
+      expect(await hits(logic: 3, probe: 'a friendly ancient dragon'), 1);
+      expect(await hits(logic: 3, probe: 'a friendly dragon'), 0);
+
+      // No primary key means no match, whatever the logic.
+      for (final logic in <int>[0, 1, 2, 3]) {
+        expect(await hits(logic: logic, probe: 'a friendly cat'), 0);
+      }
+    });
+
+    test('disabled entries never inject', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: '1', keys: <String>['dragon'], enabled: false),
+              ],
+            ),
+          },
+        ),
+      );
+
+      expect(
+        (await resolver.resolve(request(probe: 'dragon'))).entries,
+        isEmpty,
+      );
+    });
+  });
+
+  group('ordering and dedupe', () {
+    FakeAssetSource twoBooks() {
+      return FakeAssetSource(
+        books: <String, Worldbook>{
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            entries: [
+              testEntry(uid: '1', keys: <String>['alpha'], insertionOrder: 10),
+            ],
+          ),
+          'book-b': testBook(
+            id: 'book-b',
+            now: now,
+            entries: [
+              testEntry(uid: '2', keys: <String>['alpha'], insertionOrder: -20),
+            ],
+          ),
+        },
+      );
+    }
+
+    test('injection order follows insertionOrder ascending', () async {
+      final resolver = InjectionResolver(assetSource: twoBooks());
+      final result = await resolver.resolve(
+        request(books: const <String>['book-a', 'book-b'], probe: 'alpha'),
+      );
+
+      expect(
+        result.entries.map((entry) => entry.book).toList(),
+        <String>['book-b', 'book-a'],
+        reason: 'lower insertionOrder wins regardless of request order',
+      );
+      expect(result.entries.first.insertionOrder, -20);
+    });
+
+    test('equal-priority entries keep host-requested book order', () async {
+      final source = FakeAssetSource(
+        books: <String, Worldbook>{
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            entries: [
+              testEntry(uid: '1', keys: <String>['alpha']),
+            ],
+          ),
+          'book-b': testBook(
+            id: 'book-b',
+            now: now,
+            entries: [
+              testEntry(uid: '2', keys: <String>['alpha']),
+            ],
+          ),
+        },
+      );
+      final resolver = InjectionResolver(assetSource: source);
+
+      final forward = await resolver.resolve(
+        request(books: const <String>['book-a', 'book-b'], probe: 'alpha'),
+      );
+      final reversed = await resolver.resolve(
+        request(books: const <String>['book-b', 'book-a'], probe: 'alpha'),
+      );
+
+      expect(forward.entries.map((entry) => entry.book).toList(), <String>[
+        'book-a',
+        'book-b',
+      ]);
+      expect(reversed.entries.map((entry) => entry.book).toList(), <String>[
+        'book-b',
+        'book-a',
+      ]);
+    });
+
+    test('alreadyInjected suppresses a keyword entry', () async {
+      final resolver = InjectionResolver(assetSource: twoBooks());
+      final result = await resolver.resolve(
+        request(
+          books: const <String>['book-a', 'book-b'],
+          probe: 'alpha',
+          alreadyInjected: <String>{'book-b:2'},
+        ),
+      );
+
+      expect(result.entries, hasLength(1));
+      expect(result.entries.single.book, 'book-a');
+    });
+
+    test('alreadyInjected also suppresses constant entries', () async {
+      // Durable hosts keep injected content in their own log, so "always on"
+      // must not mean "appended again every single turn".
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: '9', keys: const <String>[], constant: true),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(probe: 'x', alreadyInjected: <String>{'book-a:9'}),
+      );
+
+      expect(result.entries, isEmpty);
+    });
+
+    test('dedupe does not change which entries the core selects', () async {
+      // Budget is deliberately tight enough to admit only one entry. Whether the
+      // survivor is later suppressed must not promote the other entry.
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: '1',
+                  keys: <String>['alpha'],
+                  insertionOrder: -5,
+                  content: 'A' * 200,
+                ),
+                testEntry(
+                  uid: '2',
+                  keys: <String>['alpha'],
+                  insertionOrder: 5,
+                  content: 'B' * 200,
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+      const budget = ResolveInjectionsBudget(
+        contextWindow: 200,
+        currentEstimate: 0,
+        injectRatio: 0.4,
+      );
+
+      final plain = await resolver.resolve(
+        request(probe: 'alpha', budget: budget),
+      );
+      expect(plain.entries.map((entry) => entry.uid).toList(), <String>['1']);
+
+      final deduped = await resolver.resolve(
+        request(
+          probe: 'alpha',
+          budget: budget,
+          alreadyInjected: <String>{'book-a:1'},
+        ),
+      );
+      expect(
+        deduped.entries,
+        isEmpty,
+        reason: 'entry 2 was already dropped by budget, not promoted by dedupe',
+      );
+    });
+
+    test('repeated resolves are byte-identical', () async {
+      final resolver = InjectionResolver(assetSource: twoBooks());
+      final first = await resolver.resolve(
+        request(books: const <String>['book-a', 'book-b'], probe: 'alpha'),
+      );
+      final second = await resolver.resolve(
+        request(books: const <String>['book-a', 'book-b'], probe: 'alpha'),
+      );
+
+      expect(first.toJson().toString(), second.toJson().toString());
+    });
+
+    // The tie-break must come from where the entry *sits* in the flattened book
+    // list, never from where the matcher happened to find it. Deriving it from
+    // match position (the old `sourceOrder: units.length`) makes both the budget
+    // contest and the response order depend on which keyword the user typed.
+    group('source order is positional, not discovery order', () {
+      test('probe wording does not reorder equal-priority entries', () async {
+        final source = FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: 'first', keys: <String>['aaa']),
+                testEntry(uid: 'second', keys: <String>['bbb']),
+              ],
+            ),
+          },
+        );
+        final resolver = InjectionResolver(assetSource: source);
+
+        // Mention the second entry's keyword first, so discovery order and
+        // positional order disagree.
+        final result = await resolver.resolve(request(probe: 'bbb then aaa'));
+
+        expect(result.entries.map((entry) => entry.uid).toList(), <String>[
+          'first',
+          'second',
+        ], reason: 'book position decides, not which keyword appeared first');
+      });
+
+      test('two scan passes hand off in positional order', () async {
+        // An opt-in entry is matched in the second pass, so a discovery-order
+        // tie-break would always sink it below probe-only entries.
+        final source = FakeAssetSource(
+          cards: <String, Character>{
+            'card-a': testCard(name: 'Aria', description: 'zeta', now: now),
+          },
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: 'opt-in',
+                  keys: <String>['zeta'],
+                  extensions: const <String, dynamic>{
+                    'targetingPolicy': <String, dynamic>{
+                      'scanSources': <String>['character_description'],
+                    },
+                  },
+                ),
+                testEntry(uid: 'probe-only', keys: <String>['alpha']),
+              ],
+            ),
+          },
+        );
+        final resolver = InjectionResolver(assetSource: source);
+
+        final result = await resolver.resolve(
+          request(card: 'card-a', probe: 'alpha'),
+        );
+
+        expect(result.entries.map((entry) => entry.uid).toList(), <String>[
+          'opt-in',
+          'probe-only',
+        ], reason: 'the opt-in entry is listed first in the book');
+      });
+
+      test('under pressure the surviving entry is the positionally earlier one', () async {
+        // Same tier and same insertionOrder, so `sourceOrder` alone decides who
+        // gets the single available slot.
+        final source = FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: 'early',
+                  keys: <String>['bbb'],
+                  content: 'A' * 200,
+                ),
+                testEntry(
+                  uid: 'late',
+                  keys: <String>['aaa'],
+                  content: 'B' * 200,
+                ),
+              ],
+            ),
+          },
+        );
+        final resolver = InjectionResolver(assetSource: source);
+
+        final result = await resolver.resolve(
+          request(
+            // 'aaa' (the later entry) is matched first by discovery.
+            probe: 'aaa bbb',
+            budget: const ResolveInjectionsBudget(
+              contextWindow: 200,
+              currentEstimate: 0,
+              injectRatio: 0.4,
+            ),
+          ),
+        );
+
+        expect(result.entries.map((entry) => entry.uid).toList(), <String>[
+          'early',
+        ]);
+      });
+
+      test('insertionOrder still outranks position', () async {
+        // Position is only the tie-break: a later entry with a lower
+        // insertionOrder must still be injected first.
+        final source = FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: 'positioned-first',
+                  keys: <String>['alpha'],
+                  insertionOrder: 10,
+                ),
+                testEntry(
+                  uid: 'higher-priority',
+                  keys: <String>['alpha'],
+                  insertionOrder: -10,
+                ),
+              ],
+            ),
+          },
+        );
+        final resolver = InjectionResolver(assetSource: source);
+
+        final result = await resolver.resolve(request(probe: 'alpha'));
+
+        expect(result.entries.map((entry) => entry.uid).toList(), <String>[
+          'higher-priority',
+          'positioned-first',
+        ]);
+      });
+    });
+  });
+
+  group('scan scope', () {
+    // Regression: the matcher treats an empty scanSources list as "scan every
+    // source", so passing a context pre-filled with card text made every card
+    // keyword fire on every turn. With the real Kalabiyou card a bare "你好"
+    // pulled in 20 entries, because the card's own description mentions most of
+    // the worldbook's keywords.
+    FakeAssetSource cardKeywordSource({
+      Map<String, dynamic> extensions = const <String, dynamic>{},
+    }) {
+      return FakeAssetSource(
+        cards: <String, Character>{
+          'card-a': testCard(
+            name: 'Aria',
+            description: 'A guide who studies dragons.',
+            now: now,
+          ),
+        },
+        books: <String, Worldbook>{
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            entries: [
+              testEntry(
+                uid: '1',
+                keys: <String>['dragons'],
+                extensions: extensions,
+              ),
+            ],
+          ),
+        },
+      );
+    }
+
+    test('card text does not trigger entries by default', () async {
+      final resolver = InjectionResolver(assetSource: cardKeywordSource());
+
+      final result = await resolver.resolve(
+        request(card: 'card-a', probe: 'hello there'),
+      );
+
+      expect(
+        result.entries,
+        isEmpty,
+        reason: 'the keyword appears only in the card, and no entry opted in',
+      );
+    });
+
+    test('the probe still triggers entries normally', () async {
+      final resolver = InjectionResolver(assetSource: cardKeywordSource());
+
+      final result = await resolver.resolve(
+        request(card: 'card-a', probe: 'tell me about dragons'),
+      );
+
+      expect(result.entries, hasLength(1));
+    });
+
+    test('an entry opting into character_description does scan it', () async {
+      // This is what the codec produces from SillyTavern's
+      // `matchCharacterDescription: true`.
+      final resolver = InjectionResolver(
+        assetSource: cardKeywordSource(
+          extensions: const <String, dynamic>{
+            'targetingPolicy': <String, dynamic>{
+              'scanSources': <String>['history', 'character_description'],
+            },
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(card: 'card-a', probe: 'hello there'),
+      );
+
+      expect(result.entries, hasLength(1));
+    });
+
+    test('opt-in and default entries coexist in one pass', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          cards: <String, Character>{
+            'card-a': testCard(
+              name: 'Aria',
+              scenario: 'Inside the tower.',
+              now: now,
+            ),
+          },
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: '1', keys: <String>['tower']),
+                testEntry(
+                  uid: '2',
+                  keys: <String>['tower'],
+                  extensions: const <String, dynamic>{
+                    'targetingPolicy': <String, dynamic>{
+                      'scanSources': <String>['scenario'],
+                    },
+                  },
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(card: 'card-a', probe: 'nothing relevant'),
+      );
+
+      expect(
+        result.entries.map((entry) => entry.uid).toList(),
+        <String>['2'],
+        reason: 'only the opt-in entry may see the scenario',
+      );
+    });
+  });
+
+  group('recursion', () {
+    // Regression: the matcher cascades unconditionally — after each pass it
+    // appends matched entries' CONTENT to the scan text and matches again. On the
+    // real Kalabiyou books (which cross-reference each other heavily) that turned
+    // "你好" into an almost total pull-in. SillyTavern gates this behind a
+    // per-book `recursive_scanning` flag that defaults to OFF.
+    FakeAssetSource chainSource({required bool recursive}) {
+      return FakeAssetSource(
+        books: <String, Worldbook>{
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            recursiveScanning: recursive,
+            entries: [
+              testEntry(
+                uid: '1',
+                keys: <String>['alpha'],
+                content: 'mentions beta',
+              ),
+              testEntry(
+                uid: '2',
+                keys: <String>['beta'],
+                content: 'mentions gamma',
+              ),
+              testEntry(uid: '3', keys: <String>['gamma'], content: 'end'),
+            ],
+          ),
+        },
+      );
+    }
+
+    test('a non-recursive book matches the probe only', () async {
+      final resolver = InjectionResolver(
+        assetSource: chainSource(recursive: false),
+      );
+
+      final result = await resolver.resolve(request(probe: 'alpha'));
+
+      expect(
+        result.entries.map((entry) => entry.uid).toList(),
+        <String>['1'],
+        reason: 'entry 1 mentions beta, but cascading is off',
+      );
+    });
+
+    test('a recursive book follows the chain', () async {
+      final resolver = InjectionResolver(
+        assetSource: chainSource(recursive: true),
+      );
+
+      final result = await resolver.resolve(request(probe: 'alpha'));
+
+      expect(result.entries.map((entry) => entry.uid).toSet(), <String>{
+        '1',
+        '2',
+        '3',
+      });
+    });
+
+    test('the most permissive bound book decides the depth', () async {
+      // An entry that must never be reached by cascading has `excludeRecursion`
+      // for that; a book that asked for recursion should still get it.
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'plain': testBook(
+              id: 'plain',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: '1',
+                  keys: <String>['alpha'],
+                  content: 'says beta',
+                ),
+              ],
+            ),
+            'deep': testBook(
+              id: 'deep',
+              now: now,
+              recursiveScanning: true,
+              entries: [
+                testEntry(uid: '2', keys: <String>['beta']),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(books: const <String>['plain', 'deep'], probe: 'alpha'),
+      );
+
+      expect(result.entries.map((entry) => entry.uid).toSet(), <String>{
+        '1',
+        '2',
+      });
+    });
+
+    test('maxRecursionDepth caps how far the chain is followed', () async {
+      // The cap has real teeth, which is why the codec dropping
+      // `max_recursion_depth` mattered: every book was pinned to the default 3
+      // regardless of what the file asked for. A depth-1 book must stop after one
+      // cascade pass even though the chain continues.
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              recursiveScanning: true,
+              maxRecursionDepth: 1,
+              entries: [
+                testEntry(
+                  uid: '1',
+                  keys: <String>['alpha'],
+                  content: 'mentions beta',
+                ),
+                testEntry(
+                  uid: '2',
+                  keys: <String>['beta'],
+                  content: 'mentions gamma',
+                ),
+                testEntry(uid: '3', keys: <String>['gamma'], content: 'end'),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(request(probe: 'alpha'));
+
+      expect(
+        result.entries.map((entry) => entry.uid).toSet(),
+        <String>{'1', '2'},
+        reason: 'one cascade pass reaches beta; gamma is a pass too far',
+      );
+    });
+  });
+
+  group('card embedded worldbook', () {
+    // The card's `character_book` is bound implicitly by binding the card — the
+    // host never names it — so forgetting to load it silently drops a character's
+    // personal lore.
+    FakeAssetSource withEmbedded() {
+      return FakeAssetSource(
+        cards: <String, Character>{
+          'card-a': testCard(name: 'Aria', now: now),
+        },
+        embeddedBooks: <String, Worldbook>{
+          'card-a': testBook(
+            id: 'embedded',
+            now: now,
+            entries: [
+              testEntry(uid: '5', keys: <String>['father']),
+            ],
+          ),
+        },
+        books: <String, Worldbook>{
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            entries: [
+              testEntry(uid: '9', keys: <String>['father']),
+            ],
+          ),
+        },
+      );
+    }
+
+    test('embedded entries inject under the card:embedded book id', () async {
+      final resolver = InjectionResolver(assetSource: withEmbedded());
+
+      final result = await resolver.resolve(
+        request(card: 'card-a', books: const <String>[], probe: 'my father'),
+      );
+
+      expect(result.entries, hasLength(1));
+      expect(result.entries.single.book, 'card:embedded');
+      expect(result.entries.single.uid, '5');
+    });
+
+    test(
+      'the embedded book leads, winning ties against shared books',
+      () async {
+        final resolver = InjectionResolver(assetSource: withEmbedded());
+
+        final result = await resolver.resolve(
+          request(card: 'card-a', probe: 'my father'),
+        );
+
+        expect(result.entries.map((entry) => entry.book).toList(), <String>[
+          'card:embedded',
+          'book-a',
+        ]);
+      },
+    );
+
+    test('embedded entries dedupe on their own token', () async {
+      final resolver = InjectionResolver(assetSource: withEmbedded());
+
+      final result = await resolver.resolve(
+        request(
+          card: 'card-a',
+          probe: 'my father',
+          alreadyInjected: <String>{'card:embedded:5'},
+        ),
+      );
+
+      expect(result.entries.map((entry) => entry.book).toList(), <String>[
+        'book-a',
+      ]);
+    });
+
+    test('a card without an embedded book behaves as before', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          cards: <String, Character>{
+            'card-a': testCard(name: 'Aria', now: now),
+          },
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: '9', keys: <String>['father']),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(card: 'card-a', probe: 'my father'),
+      );
+
+      expect(result.entries.map((entry) => entry.book).toList(), <String>[
+        'book-a',
+      ]);
+    });
+  });
+
+  group('budget', () {
+    Worldbook bigBook() {
+      return testBook(
+        id: 'book-a',
+        now: now,
+        entries: [
+          testEntry(uid: '1', keys: <String>['alpha'], content: 'A' * 400),
+          testEntry(uid: '2', keys: <String>['alpha'], content: 'B' * 400),
+        ],
+      );
+    }
+
+    test('absent budget admits everything', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{'book-a': bigBook()},
+        ),
+      );
+
+      final result = await resolver.resolve(request(probe: 'alpha'));
+
+      expect(result.entries, hasLength(2));
+    });
+
+    test('tight budget drops entries beyond the allowance', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{'book-a': bigBook()},
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(
+          probe: 'alpha',
+          budget: const ResolveInjectionsBudget(
+            contextWindow: 300,
+            currentEstimate: 0,
+            injectRatio: 0.4,
+          ),
+        ),
+      );
+
+      expect(result.entries, hasLength(1));
+    });
+
+    test('exhausted window admits nothing budgeted', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{'book-a': bigBook()},
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(
+          probe: 'alpha',
+          budget: const ResolveInjectionsBudget(
+            contextWindow: 1000,
+            currentEstimate: 1000,
+          ),
+        ),
+      );
+
+      expect(result.entries, isEmpty);
+    });
+
+    test('ignoreBudget entries survive an exhausted window', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: '1',
+                  keys: <String>['alpha'],
+                  content: 'A' * 400,
+                  extensions: const <String, dynamic>{'ignoreBudget': true},
+                ),
+                testEntry(uid: '2', keys: <String>['alpha'], content: 'B' * 400),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(
+          probe: 'alpha',
+          budget: const ResolveInjectionsBudget(
+            contextWindow: 1000,
+            currentEstimate: 1000,
+          ),
+        ),
+      );
+
+      expect(result.entries.map((entry) => entry.uid).toList(), <String>['1']);
+    });
+
+    test('low tier yields to normal tier under pressure', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: '1',
+                  keys: <String>['alpha'],
+                  content: 'A' * 300,
+                  extensions: const <String, dynamic>{
+                    'budgetPolicy': <String, dynamic>{'tier': 'low'},
+                  },
+                ),
+                testEntry(
+                  uid: '2',
+                  keys: <String>['alpha'],
+                  content: 'B' * 300,
+                  extensions: const <String, dynamic>{
+                    'budgetPolicy': <String, dynamic>{'tier': 'normal'},
+                  },
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(
+          probe: 'alpha',
+          budget: const ResolveInjectionsBudget(
+            contextWindow: 250,
+            currentEstimate: 0,
+            injectRatio: 0.5,
+          ),
+        ),
+      );
+
+      expect(
+        result.entries.map((entry) => entry.uid).toList(),
+        <String>['2'],
+        reason: 'normal outranks low regardless of entry order',
+      );
+    });
+
+    test('admitted entries are returned byte-for-byte, never shortened', () async {
+      // Budget admission is all-or-nothing. Whatever survives must equal the
+      // authored content exactly; the service has no trimming path and must not
+      // grow one silently.
+      final book = bigBook();
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{'book-a': book},
+        ),
+      );
+
+      final result = await resolver.resolve(request(probe: 'alpha'));
+
+      expect(result.entries, isNotEmpty);
+      final authored = <String, String>{
+        for (final entry in book.entries) entry.entryUid: entry.content,
+      };
+      for (final entry in result.entries) {
+        expect(entry.content, authored[entry.uid]);
+      }
+    });
+
+    test('over-budget entries are dropped whole, not truncated', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: '1',
+                  keys: <String>['alpha'],
+                  content: 'A' * 2000,
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final result = await resolver.resolve(
+        request(
+          probe: 'alpha',
+          budget: const ResolveInjectionsBudget(
+            contextWindow: 40,
+            currentEstimate: 0,
+            injectRatio: 0.5,
+          ),
+        ),
+      );
+
+      // The entry does not come back as a shortened fragment: it is absent.
+      // This is why the response carries no `trimmed` flag.
+      expect(result.entries, isEmpty);
+    });
+  });
+}
