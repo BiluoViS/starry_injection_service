@@ -18,9 +18,19 @@ import 'dart:io';
 import '../application/injection_resolver.dart';
 import '../protocol/health.dart';
 import '../protocol/resolve_injections.dart';
+import 'bindings_read_source.dart';
 
 /// The injection endpoint path.
 const String resolveInjectionsPath = '/v1/injections:resolve';
+
+/// The read-only bindings view path.
+///
+/// GET only, and there is no sibling write path. Bindings have exactly one
+/// writer -- the control plane that owns the installation-global database --
+/// and a second writer here would reproduce the `settings.bindings` problem the
+/// DSH plugin already documents, one layer lower, where two writers disagreeing
+/// shows up as the wrong character card instead of an error.
+const String bindingsPath = '/v1/bindings';
 
 /// Protocol version, echoed in `X-Starry-Api-Version`.
 const String starryApiVersion = '1';
@@ -44,11 +54,6 @@ class InjectionHttpResponse {
 /// guessing. Unexpected errors are still *not* swallowed -- the carrier turns
 /// them into 500, because a silent 200 with an empty plan would look to the
 /// host exactly like "nothing to inject" and hide the bug.
-///
-/// Returns 400 for malformed input, 404 for unknown assets, 200 otherwise.
-/// Unexpected errors are *not* swallowed here — the carrier turns them into 500,
-/// because a silent 200 with an empty plan would look to the host exactly like
-/// "nothing to inject" and hide the bug.
 Future<InjectionHttpResponse> handleResolve(
   Map<String, dynamic> json,
   InjectionResolver resolver,
@@ -73,6 +78,17 @@ Future<InjectionHttpResponse> handleResolve(
     return InjectionHttpResponse(401, <String, dynamic>{
       'error': 'not_signed_in',
       'message': error.message,
+    });
+  } on InjectionLibraryUnavailableException catch (error) {
+    // 409, not 404: the request is fine and the asset may exist. Never falls
+    // back to whichever library is open -- that would inject one account's
+    // card under another's session and look like success.
+    return InjectionHttpResponse(409, <String, dynamic>{
+      'error': error.errorCode,
+      'message': error.message,
+      'library': error.library,
+      if (error.kind != null) 'assetKind': error.kind,
+      if (error.id != null) 'assetId': error.id,
     });
   } on InjectionAssetNotFoundException catch (error) {
     // Four outcomes have to stay distinguishable, because each sends the user
@@ -109,8 +125,10 @@ class StarryLocalInjectionServer {
     this.port = 44777,
     this.interceptor,
     InjectionHealthSource? healthSource,
+    BindingsReadSource? bindingsSource,
     void Function(String message)? logger,
   }) : healthSource = healthSource ?? const _AlwaysReadyHealthSource(),
+       bindingsSource = bindingsSource ?? const EmptyBindingsReadSource(),
        _log = logger ?? _noopLog;
 
   final InjectionResolver resolver;
@@ -124,6 +142,14 @@ class StarryLocalInjectionServer {
   /// come from the filesystem: there is no session to be signed out of. A host
   /// with accounts supplies its own.
   final InjectionHealthSource healthSource;
+
+  /// Answers `GET /v1/bindings`.
+  ///
+  /// Typed as a read-only source, so this field cannot be used to write even by
+  /// a caller who wants to. Defaults to an empty view rather than being required
+  /// because a host that resolves its own bindings still needs the resolve
+  /// endpoint, and an empty list is the truthful answer for it.
+  final BindingsReadSource bindingsSource;
 
   final void Function(String message) _log;
 
@@ -209,17 +235,26 @@ class StarryLocalInjectionServer {
 
   Future<InjectionHttpResponse> _route(HttpRequest request) async {
     final path = request.uri.path;
-    if (path != resolveInjectionsPath && path != healthPath) {
+    if (path != resolveInjectionsPath &&
+        path != healthPath &&
+        path != bindingsPath) {
       return const InjectionHttpResponse(404, <String, dynamic>{
         'error': 'not_found',
         'message': 'unknown path',
       });
     }
 
-    final expectedMethod = path == healthPath ? 'GET' : 'POST';
+    // Read paths are GET, resolve is POST. Any other verb on a read path is
+    // rejected rather than tolerated: a POST or DELETE reaching /v1/bindings is
+    // a caller trying to write, and answering it with anything except 405 --
+    // including a friendly 200 that ignores the body -- would suggest the write
+    // was accepted.
+    final expectedMethod =
+        path == resolveInjectionsPath ? 'POST' : 'GET';
     if (request.method != expectedMethod) {
-      return const InjectionHttpResponse(405, <String, dynamic>{
+      return InjectionHttpResponse(405, <String, dynamic>{
         'error': 'method_not_allowed',
+        'allow': expectedMethod,
       });
     }
 
@@ -243,6 +278,11 @@ class StarryLocalInjectionServer {
     if (path == healthPath) {
       final health = await healthSource.health();
       return InjectionHttpResponse(200, health.toJson());
+    }
+
+    if (path == bindingsPath) {
+      final view = await bindingsSource.read();
+      return InjectionHttpResponse(200, view.toJson());
     }
 
     // The body must actually be JSON. A caller sending form-encoded or plain text

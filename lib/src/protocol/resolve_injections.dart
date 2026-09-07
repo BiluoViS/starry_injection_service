@@ -337,6 +337,47 @@ class InjectionAssetNotFoundException implements Exception {
   String toString() => 'InjectionAssetNotFoundException: $message';
 }
 
+/// The library a binding points at is not open, so the asset cannot be read.
+///
+/// Deliberately distinct from a missing asset, because the two mean opposite
+/// things to the user: a binding into another account's library is correctly
+/// configured and starts working again the moment that account signs in,
+/// whereas a missing resource never will. Reported as HTTP 409 -- the request
+/// is well-formed and the asset may well exist; the conflict is with the
+/// current session.
+///
+/// The one behaviour this type exists to prevent is falling back to whichever
+/// library *is* open. That would read one account's card under another's
+/// session and inject it into the model, and it would look like success.
+class InjectionLibraryUnavailableException implements Exception {
+  const InjectionLibraryUnavailableException({
+    required this.library,
+    this.kind,
+    this.id,
+  });
+
+  /// Wire form of the library the binding names, e.g. `account#<hash>`.
+  final String library;
+
+  /// `'characterCard'` or `'worldbook'`, when the caller knows which.
+  final String? kind;
+
+  /// The resource the binding names, when the caller knows it.
+  final String? id;
+
+  String get message {
+    final subject = kind == null || id == null ? 'asset' : '$kind $id';
+    return 'the library holding this $subject is not open: $library';
+  }
+
+  /// Machine-readable code the host branches on.
+  String get errorCode => 'library_unavailable';
+
+  @override
+  String toString() =>
+      'InjectionLibraryUnavailableException: $message';
+}
+
 List<String> _stringList(Map<String, dynamic> json, String field) {
   final raw = json[field];
   if (raw == null) return const <String>[];

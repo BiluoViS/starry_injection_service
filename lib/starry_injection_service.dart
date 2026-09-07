@@ -28,4 +28,5 @@ export 'src/assets/injection_asset_source.dart';
 export 'src/protocol/health.dart';
 export 'src/protocol/resolve_injections.dart';
 export 'src/render/card_system_text_renderer.dart';
+export 'src/server/bindings_read_source.dart';
 export 'src/server/starry_local_injection_server.dart';
