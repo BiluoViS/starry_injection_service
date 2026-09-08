@@ -28,10 +28,21 @@ const String healthPath = '/v1/health';
 
 /// Whether the service can serve resolve calls right now.
 enum InjectionHealthStatus {
-  /// Signed in and serving.
+  /// Serving. An account may or may not be signed in.
+  ///
+  /// Readiness is about assets, not identity: the device library is opened
+  /// during startup and holds cards that were imported without ever signing
+  /// in, so a signed-out app with a card is genuinely able to serve. Tying
+  /// this to a session would report `not-signed-in` to a user whose next
+  /// resolve call would have succeeded.
   ready('ready'),
 
-  /// Running, but no account is bound: resolve would fail.
+  /// Running, but nothing is bound to serve from: resolve would fail.
+  ///
+  /// After the device library became permanent this is no longer the resting
+  /// state of a signed-out app -- it means startup has not opened a library
+  /// yet, which is a transient window rather than a state the user can fix by
+  /// logging in.
   notSignedIn('not-signed-in');
 
   const InjectionHealthStatus(this.wireName);
@@ -85,13 +96,18 @@ class InjectionHealthAssets {
 
 /// A health answer.
 ///
-/// [account] and [assets] are present only for [InjectionHealthStatus.ready];
-/// omitting them when signed out keeps a host from rendering a blank name or a
-/// misleading zero count.
+/// [assets] is present exactly when the status is
+/// [InjectionHealthStatus.ready]; omitting it when nothing is bound keeps a
+/// host from rendering a misleading zero count.
+///
+/// [account] is independent of readiness. It is present when an account is
+/// signed in and absent when the app is serving from the device library alone,
+/// so a host must treat it as identifying *who* is served rather than whether
+/// anyone is: requiring it would make a signed-out app with cards look broken.
 class InjectionHealth {
   const InjectionHealth.ready({
-    required InjectionHealthAccount this.account,
     required InjectionHealthAssets this.assets,
+    this.account,
   }) : status = InjectionHealthStatus.ready;
 
   const InjectionHealth.notSignedIn()
