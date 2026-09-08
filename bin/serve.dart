@@ -63,11 +63,30 @@ Future<int> main(List<String> args) async {
     return 65;
   }
 
+  // Workspace-form requests need a bindings view. The carrier has no database,
+  // so without --bindings every workspace resolves to noBinding -- correct for a
+  // carrier that serves none, but it makes the path the DSH host now uses
+  // exclusively impossible to exercise outside the Flutter app.
+  BindingsReadSource bindingsSource = const EmptyBindingsReadSource();
+  if (options.bindingsPath != null) {
+    try {
+      bindingsSource = await FileBindingsReadSource.fromFile(
+        options.bindingsPath!,
+      );
+    } on FileSystemException catch (error) {
+      stderr.writeln('cannot read bindings file: ${error.path}');
+      return 66;
+    } on FormatException catch (error) {
+      stderr.writeln('invalid bindings file: ${error.message}');
+      return 65;
+    }
+  }
   final server = StarryLocalInjectionServer(
     resolver: InjectionResolver(assetSource: assetSource),
     apiKey: apiKey,
     port: options.port,
     healthSource: _BindingHealthSource(assetSource),
+    bindingsSource: bindingsSource,
     interceptor: options.buildInterceptor(),
     logger: stderr.writeln,
   );
@@ -151,6 +170,7 @@ class _BindingHealthSource implements InjectionHealthSource {
 class Options {
   const Options({
     required this.bindingPath,
+    this.bindingsPath,
     required this.port,
     required this.publishDiscovery,
     required this.fault,
@@ -164,6 +184,9 @@ class Options {
 Usage: dart run bin/serve.dart [options]
 
   --binding <path>            Asset binding file (default: assets/binding.json)
+  --bindings <path>           Workspace bindings file, so workspace-form
+                              requests resolve. Without it the carrier has no
+                              bindings and every workspace answers noBinding.
   --port <n>                  Port to bind (default: 44777)
   --api-key <key>             Use this key instead of reading/generating one
   --discovery-file <path>     Override the discovery file location
@@ -176,6 +199,12 @@ Usage: dart run bin/serve.dart [options]
 ''';
 
   final String bindingPath;
+
+  /// Workspace bindings file, or null when the carrier serves none.
+  ///
+  /// Optional because the explicit form needs no bindings at all: a host that
+  /// names ids directly is fully served without one.
+  final String? bindingsPath;
   final int port;
   final bool publishDiscovery;
   final FaultMode fault;
@@ -186,6 +215,7 @@ Usage: dart run bin/serve.dart [options]
 
   factory Options.parse(List<String> args) {
     var bindingPath = 'assets/binding.json';
+    String? bindingsPath;
     var port = 44777;
     // Off by default: the Flutter app publishes the discovery file now, and
     // every host reads it to find "the" service. A dev or test instance that
@@ -214,6 +244,8 @@ Usage: dart run bin/serve.dart [options]
           help = true;
         case '--binding':
           bindingPath = next(arg);
+        case '--bindings':
+          bindingsPath = next(arg);
         case '--port':
           port = _parseInt(arg, next(arg));
         case '--api-key':
@@ -239,6 +271,7 @@ Usage: dart run bin/serve.dart [options]
 
     return Options(
       bindingPath: bindingPath,
+      bindingsPath: bindingsPath,
       port: port,
       publishDiscovery: publishDiscovery,
       fault: fault,
