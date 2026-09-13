@@ -168,7 +168,9 @@ Future<WorkspaceRequestRewrite?> rewriteWorkspaceRequest(
           probe: request.probe,
           // The workspace fields are dropped: the request is explicit now, and
           // the protocol rejects carrying both. Keeping them would make the
-          // rewritten request one the wire form forbids.
+          // rewritten request one the wire form forbids. The current-step model
+          // remains request identity and must survive this binding rewrite.
+          model: request.model,
           alreadyInjected: request.alreadyInjected,
           budget: request.budget,
           recall: request.recall,

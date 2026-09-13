@@ -171,10 +171,7 @@ void main() {
       final bindings = _StubBindings(
         _view(
           workspaces: <WorkspaceBinding>[
-            const WorkspaceBinding(
-              normalizedPath: r'd:\proj',
-              profileId: 'p',
-            ),
+            const WorkspaceBinding(normalizedPath: r'd:\proj', profileId: 'p'),
           ],
           profiles: <BindingProfile>[
             _profile(
@@ -199,7 +196,7 @@ void main() {
       );
 
       final rewrite = await rewriteWorkspaceRequest(
-        _workspaceRequest(r'D:\Proj\inner'),
+        _workspaceRequest(r'D:\Proj\inner', model: 'deepseek-v3-current-step'),
         bindings,
         windows: true,
       );
@@ -207,8 +204,10 @@ void main() {
       expect(rewrite, isNotNull);
       expect(rewrite!.request.characterCardId, 'card-1');
       expect(rewrite.request.worldbookIds, <String>['book-1', 'book-2']);
-      // The probe and the host's own measurements survive the rewrite.
+      // The probe, current-step model, and the host's own measurements survive
+      // the workspace-to-explicit rewrite.
       expect(rewrite.request.probe, 'hello');
+      expect(rewrite.request.model, 'deepseek-v3-current-step');
       // The rewritten request is a legal explicit request: carrying the
       // workspace fields too would produce one the wire form rejects.
       expect(rewrite.request.isWorkspaceForm, isFalse);
