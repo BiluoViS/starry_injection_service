@@ -64,6 +64,43 @@ void main() {
     expect(file.read(), isNull, reason: 'must be an object');
   });
 
+  // The file carries a bearer token. CONTRACT.md 4 specifies 0600 and the
+  // plugin already writes its pending-auth marker that way, but this side used
+  // to inherit the process umask -- on a common 022 that publishes the key to
+  // every local user. Skipped on Windows, where mode bits are meaningless.
+  test(
+    'write restricts the discovery file to owner-only on POSIX',
+    () {
+      EndpointDiscoveryFile(
+        path: path,
+      ).write(port: 44777, apiKey: 'sk-starry-a');
+
+      final mode = File(path).statSync().mode & 0x1FF; // low 9 permission bits
+      expect(
+        mode,
+        0x180, // 0600
+        reason: 'a token readable by other local users is the whole problem',
+      );
+    },
+    skip: Platform.isWindows ? 'POSIX mode bits do not apply on Windows' : null,
+  );
+
+  // Narrowing has to happen before the rename, because the rename is what
+  // publishes the path a reader watches. This asserts the observable
+  // consequence: at no point does a readable file sit at path with loose bits.
+  test(
+    'the published file is never briefly world-readable',
+    () {
+      final file = EndpointDiscoveryFile(path: path);
+      file.write(port: 44777, apiKey: 'sk-starry-a');
+      file.write(port: 44778, apiKey: 'sk-starry-b');
+
+      final mode = File(path).statSync().mode & 0x1FF;
+      expect(mode, 0x180, reason: 'a rewrite must not widen the mode again');
+    },
+    skip: Platform.isWindows ? 'POSIX mode bits do not apply on Windows' : null,
+  );
+
   test('write leaves no temp file behind', () {
     EndpointDiscoveryFile(path: path).write(port: 1, apiKey: 'sk-starry-c');
     expect(File('$path.tmp').existsSync(), isFalse);

@@ -78,6 +78,16 @@ class EndpointDiscoveryFile {
   }
 
   /// Writes atomically: a reader never sees a half-written file.
+  ///
+  /// The file carries a bearer token, so on POSIX it is narrowed to 0600 before
+  /// the rename -- narrowing after would leave a window in which any local user
+  /// could read the key, and the rename is what publishes it. CONTRACT.md 4 has
+  /// always specified 0600 and the plugin already writes its pending-auth marker
+  /// that way; this side was relying on whatever the process umask happened to
+  /// be, which on a common 022 umask means world-readable.
+  ///
+  /// chmod is skipped on Windows, where the mode bits are meaningless and the
+  /// file is protected by inherited ACLs on %APPDATA% instead.
   void write({required int port, required String apiKey}) {
     final file = File(path);
     file.parent.createSync(recursive: true);
@@ -85,7 +95,23 @@ class EndpointDiscoveryFile {
     temp.writeAsStringSync(
       '${jsonEncode(<String, dynamic>{'port': port, 'apiKey': apiKey})}\n',
     );
+    _restrictToOwner(temp);
     temp.renameSync(path);
+  }
+
+  /// Best-effort 0600 on POSIX; a no-op on Windows.
+  ///
+  /// Failure is swallowed on purpose: a discovery file with loose permissions is
+  /// worse than one with tight permissions, but far better than a service that
+  /// refuses to start because `chmod` was unavailable. The plugin cannot find
+  /// the app at all without this file.
+  static void _restrictToOwner(File file) {
+    if (Platform.isWindows) return;
+    try {
+      Process.runSync('chmod', <String>['600', file.path]);
+    } catch (_) {
+      // See above: unreachable chmod must not take the service down.
+    }
   }
 
   /// Deletes the file only when it still points at this instance.
