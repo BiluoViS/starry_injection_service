@@ -223,10 +223,7 @@ void main() {
       ];
       final target = normalizeWorkspacePath(r'D:\Proj\subsite\deep');
       expect(resolveWorkspaceBinding(target, ordered)?.value, 'inner');
-      expect(
-        resolveWorkspaceBinding(target, ordered.reversed)?.value,
-        'inner',
-      );
+      expect(resolveWorkspaceBinding(target, ordered.reversed)?.value, 'inner');
     });
 
     test('matches a binding stored in a different spelling', () {

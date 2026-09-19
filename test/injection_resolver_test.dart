@@ -169,10 +169,7 @@ void main() {
       // keys through at all. A silent drop would degrade every branch to
       // AND_ANY — entries would still inject, so nothing would look broken, and
       // a veto the author relied on would quietly stop applying.
-      Future<int> hits({
-        required int logic,
-        required String probe,
-      }) async {
+      Future<int> hits({required int logic, required String probe}) async {
         final resolver = InjectionResolver(
           assetSource: FakeAssetSource(
             books: <String, Worldbook>{
@@ -439,10 +436,11 @@ void main() {
         // positional order disagree.
         final result = await resolver.resolve(request(probe: 'bbb then aaa'));
 
-        expect(result.entries.map((entry) => entry.uid).toList(), <String>[
-          'first',
-          'second',
-        ], reason: 'book position decides, not which keyword appeared first');
+        expect(
+          result.entries.map((entry) => entry.uid).toList(),
+          <String>['first', 'second'],
+          reason: 'book position decides, not which keyword appeared first',
+        );
       });
 
       test('two scan passes hand off in positional order', () async {
@@ -477,53 +475,57 @@ void main() {
           request(card: 'card-a', probe: 'alpha'),
         );
 
-        expect(result.entries.map((entry) => entry.uid).toList(), <String>[
-          'opt-in',
-          'probe-only',
-        ], reason: 'the opt-in entry is listed first in the book');
+        expect(
+          result.entries.map((entry) => entry.uid).toList(),
+          <String>['opt-in', 'probe-only'],
+          reason: 'the opt-in entry is listed first in the book',
+        );
       });
 
-      test('under pressure the surviving entry is the positionally earlier one', () async {
-        // Same tier and same insertionOrder, so `sourceOrder` alone decides who
-        // gets the single available slot.
-        final source = FakeAssetSource(
-          books: <String, Worldbook>{
-            'book-a': testBook(
-              id: 'book-a',
-              now: now,
-              entries: [
-                testEntry(
-                  uid: 'early',
-                  keys: <String>['bbb'],
-                  content: 'A' * 200,
-                ),
-                testEntry(
-                  uid: 'late',
-                  keys: <String>['aaa'],
-                  content: 'B' * 200,
-                ),
-              ],
-            ),
-          },
-        );
-        final resolver = InjectionResolver(assetSource: source);
+      test(
+        'under pressure the surviving entry is the positionally earlier one',
+        () async {
+          // Same tier and same insertionOrder, so `sourceOrder` alone decides who
+          // gets the single available slot.
+          final source = FakeAssetSource(
+            books: <String, Worldbook>{
+              'book-a': testBook(
+                id: 'book-a',
+                now: now,
+                entries: [
+                  testEntry(
+                    uid: 'early',
+                    keys: <String>['bbb'],
+                    content: 'A' * 200,
+                  ),
+                  testEntry(
+                    uid: 'late',
+                    keys: <String>['aaa'],
+                    content: 'B' * 200,
+                  ),
+                ],
+              ),
+            },
+          );
+          final resolver = InjectionResolver(assetSource: source);
 
-        final result = await resolver.resolve(
-          request(
-            // 'aaa' (the later entry) is matched first by discovery.
-            probe: 'aaa bbb',
-            budget: const ResolveInjectionsBudget(
-              contextWindow: 200,
-              currentEstimate: 0,
-              injectRatio: 0.4,
+          final result = await resolver.resolve(
+            request(
+              // 'aaa' (the later entry) is matched first by discovery.
+              probe: 'aaa bbb',
+              budget: const ResolveInjectionsBudget(
+                contextWindow: 200,
+                currentEstimate: 0,
+                injectRatio: 0.4,
+              ),
             ),
-          ),
-        );
+          );
 
-        expect(result.entries.map((entry) => entry.uid).toList(), <String>[
-          'early',
-        ]);
-      });
+          expect(result.entries.map((entry) => entry.uid).toList(), <String>[
+            'early',
+          ]);
+        },
+      );
 
       test('insertionOrder still outranks position', () async {
         // Position is only the tie-break: a later entry with a lower
@@ -825,9 +827,7 @@ void main() {
     // personal lore.
     FakeAssetSource withEmbedded() {
       return FakeAssetSource(
-        cards: <String, Character>{
-          'card-a': testCard(name: 'Aria', now: now),
-        },
+        cards: <String, Character>{'card-a': testCard(name: 'Aria', now: now)},
         embeddedBooks: <String, Worldbook>{
           'card-a': testBook(
             id: 'embedded',
@@ -1000,7 +1000,11 @@ void main() {
                   content: 'A' * 400,
                   extensions: const <String, dynamic>{'ignoreBudget': true},
                 ),
-                testEntry(uid: '2', keys: <String>['alpha'], content: 'B' * 400),
+                testEntry(
+                  uid: '2',
+                  keys: <String>['alpha'],
+                  content: 'B' * 400,
+                ),
               ],
             ),
           },
@@ -1068,27 +1072,30 @@ void main() {
       );
     });
 
-    test('admitted entries are returned byte-for-byte, never shortened', () async {
-      // Budget admission is all-or-nothing. Whatever survives must equal the
-      // authored content exactly; the service has no trimming path and must not
-      // grow one silently.
-      final book = bigBook();
-      final resolver = InjectionResolver(
-        assetSource: FakeAssetSource(
-          books: <String, Worldbook>{'book-a': book},
-        ),
-      );
+    test(
+      'admitted entries are returned byte-for-byte, never shortened',
+      () async {
+        // Budget admission is all-or-nothing. Whatever survives must equal the
+        // authored content exactly; the service has no trimming path and must not
+        // grow one silently.
+        final book = bigBook();
+        final resolver = InjectionResolver(
+          assetSource: FakeAssetSource(
+            books: <String, Worldbook>{'book-a': book},
+          ),
+        );
 
-      final result = await resolver.resolve(request(probe: 'alpha'));
+        final result = await resolver.resolve(request(probe: 'alpha'));
 
-      expect(result.entries, isNotEmpty);
-      final authored = <String, String>{
-        for (final entry in book.entries) entry.entryUid: entry.content,
-      };
-      for (final entry in result.entries) {
-        expect(entry.content, authored[entry.uid]);
-      }
-    });
+        expect(result.entries, isNotEmpty);
+        final authored = <String, String>{
+          for (final entry in book.entries) entry.entryUid: entry.content,
+        };
+        for (final entry in result.entries) {
+          expect(entry.content, authored[entry.uid]);
+        }
+      },
+    );
 
     test('over-budget entries are dropped whole, not truncated', () async {
       final resolver = InjectionResolver(

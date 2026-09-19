@@ -106,10 +106,7 @@ void main() {
       expect(view.profiles.where((p) => p.isDefault).length, 1);
       expect(view.workspaces.length, 2);
       // Distinct profile ids, or two paths would share one binding.
-      expect(
-        view.workspaces.map((w) => w.profileId).toSet().length,
-        2,
-      );
+      expect(view.workspaces.map((w) => w.profileId).toSet().length, 2);
     });
 
     test('worldbook order is preserved', () async {
@@ -118,14 +115,11 @@ void main() {
 ''');
       final view = await source.read();
 
-      expect(
-        view.profiles.single.assets.map((a) => a.locator).toList(),
-        [
-          'local#worldbook/third',
-          'local#worldbook/first',
-          'local#worldbook/second',
-        ],
-      );
+      expect(view.profiles.single.assets.map((a) => a.locator).toList(), [
+        'local#worldbook/third',
+        'local#worldbook/first',
+        'local#worldbook/second',
+      ]);
     });
   });
 
@@ -159,16 +153,19 @@ void main() {
       expect(view.openLibraries, contains('account#hash9'));
     });
 
-    test('an empty workspaces array is the wire view, not the shorthand', () async {
-      // `workspaces` appears in both shapes and is told apart by TYPE. A list
-      // means the wire view; reading an empty list as shorthand would throw
-      // "declares neither default nor workspaces" for a valid file.
-      final source = await write('{"workspaces": []}');
-      final view = await source.read();
+    test(
+      'an empty workspaces array is the wire view, not the shorthand',
+      () async {
+        // `workspaces` appears in both shapes and is told apart by TYPE. A list
+        // means the wire view; reading an empty list as shorthand would throw
+        // "declares neither default nor workspaces" for a valid file.
+        final source = await write('{"workspaces": []}');
+        final view = await source.read();
 
-      expect(view.profiles, isEmpty);
-      expect(view.workspaces, isEmpty);
-    });
+        expect(view.profiles, isEmpty);
+        expect(view.workspaces, isEmpty);
+      },
+    );
   });
 
   group('malformed input is rejected, not degraded', () {

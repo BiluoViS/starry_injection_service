@@ -165,10 +165,7 @@ void main() {
 
       expect(locator, contains('account#abc123'));
       // And the caller can tell it is unusable right now without probing.
-      expect(
-        response.json['openLibraries'],
-        isNot(contains('account#abc123')),
-      );
+      expect(response.json['openLibraries'], isNot(contains('account#abc123')));
     });
 
     test('every write verb is rejected with 405', () async {
@@ -222,12 +219,7 @@ void main() {
     });
 
     test('the endpoint still requires auth and a version', () async {
-      final noAuth = await _send(
-        server,
-        'GET',
-        bindingsPath,
-        withAuth: false,
-      );
+      final noAuth = await _send(server, 'GET', bindingsPath, withAuth: false);
       expect(noAuth.status, 401);
 
       final noVersion = await _send(

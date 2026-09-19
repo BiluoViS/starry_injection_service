@@ -61,17 +61,22 @@ void main() {
 
     test('publish-discovery accepts both spellings and both forms', () {
       expect(
-        cli.Options.parse(const <String>['--publish-discovery=false'])
-            .publishDiscovery,
+        cli.Options.parse(const <String>[
+          '--publish-discovery=false',
+        ]).publishDiscovery,
         isFalse,
       );
       expect(
-        cli.Options.parse(const <String>['--publish-discovery', 'no'])
-            .publishDiscovery,
+        cli.Options.parse(const <String>[
+          '--publish-discovery',
+          'no',
+        ]).publishDiscovery,
         isFalse,
       );
       expect(
-        cli.Options.parse(const <String>['--publish-discovery=1']).publishDiscovery,
+        cli.Options.parse(const <String>[
+          '--publish-discovery=1',
+        ]).publishDiscovery,
         isTrue,
       );
       expect(
@@ -192,7 +197,10 @@ void main() {
       ]).buildInterceptor();
       final started = DateTime.now();
       final got = await interceptor!(truthful);
-      expect(DateTime.now().difference(started).inMilliseconds, greaterThan(10));
+      expect(
+        DateTime.now().difference(started).inMilliseconds,
+        greaterThan(10),
+      );
       expect(got!.statusCode, 401);
     });
   });
@@ -281,18 +289,21 @@ void main() {
       expect(code, 66);
     });
 
-    test('an invalid binding file is distinguished from a missing one', () async {
-      final bindingPath = p.join(temp.path, 'bad.json');
-      File(bindingPath).writeAsStringSync('{not json');
-      final code = await cli.main(<String>[
-        '--binding',
-        bindingPath,
-        '--port',
-        '0',
-        '--publish-discovery=false',
-      ]);
-      expect(code, 65);
-    });
+    test(
+      'an invalid binding file is distinguished from a missing one',
+      () async {
+        final bindingPath = p.join(temp.path, 'bad.json');
+        File(bindingPath).writeAsStringSync('{not json');
+        final code = await cli.main(<String>[
+          '--binding',
+          bindingPath,
+          '--port',
+          '0',
+          '--publish-discovery=false',
+        ]);
+        expect(code, 65);
+      },
+    );
 
     test('--help exits successfully without binding a port', () async {
       expect(await cli.main(const <String>['--help']), 0);

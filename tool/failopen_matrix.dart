@@ -48,22 +48,34 @@ Future<void> main() async {
   final rows = <Row>[];
 
   // 1-2: the healthy baseline. Everything after this is a deliberate break.
-  await _withServer(source, fault: null, delayMs: 0, body: () async {
-    final r = await _resolve();
-    rows.add(Row(1, 'normal card', Kind.ok, r.kind, r.detail));
-    rows.add(Row(2, 'normal worldbooks', Kind.ok, r.kind, r.detail));
-  });
+  await _withServer(
+    source,
+    fault: null,
+    delayMs: 0,
+    body: () async {
+      final r = await _resolve();
+      rows.add(Row(1, 'normal card', Kind.ok, r.kind, r.detail));
+      rows.add(Row(2, 'normal worldbooks', Kind.ok, r.kind, r.detail));
+    },
+  );
 
   // 3: nothing listening. Must not be confusable with "signed out" — that is
   // exactly what /v1/health exists to disambiguate.
   final stopped = await _resolve();
-  rows.add(Row(3, 'service stopped', Kind.unavailable, stopped.kind, stopped.detail));
+  rows.add(
+    Row(3, 'service stopped', Kind.unavailable, stopped.kind, stopped.detail),
+  );
 
   // 4: slower than the client budget.
-  await _withServer(source, fault: null, delayMs: 3000, body: () async {
-    final r = await _resolve(timeout: const Duration(milliseconds: 800));
-    rows.add(Row(4, 'delay over budget', Kind.unavailable, r.kind, r.detail));
-  });
+  await _withServer(
+    source,
+    fault: null,
+    delayMs: 3000,
+    body: () async {
+      final r = await _resolve(timeout: const Duration(milliseconds: 800));
+      rows.add(Row(4, 'delay over budget', Kind.unavailable, r.kind, r.detail));
+    },
+  );
 
   const cases = <List<Object>>[
     <Object>[5, '400 bad request', 'fail400', Kind.badRequest],
@@ -73,15 +85,24 @@ Future<void> main() async {
     <Object>[9, '200 malformed', 'malformed200', Kind.badRequest],
   ];
   for (final c in cases) {
-    await _withServer(source, fault: c[2] as String, delayMs: 0, body: () async {
-      final r = await _resolve();
-      rows.add(Row(c[0] as int, c[1] as String, c[3] as Kind, r.kind, r.detail));
-    });
+    await _withServer(
+      source,
+      fault: c[2] as String,
+      delayMs: 0,
+      body: () async {
+        final r = await _resolve();
+        rows.add(
+          Row(c[0] as int, c[1] as String, c[3] as Kind, r.kind, r.detail),
+        );
+      },
+    );
   }
 
   stdout.writeln('');
   stdout.writeln(' #  scenario             expected      got           detail');
-  stdout.writeln(' -- -------------------- ------------- ------------- ------------------');
+  stdout.writeln(
+    ' -- -------------------- ------------- ------------- ------------------',
+  );
   for (final r in rows) {
     stdout.writeln(
       ' ${r.n.toString().padRight(2)} ${r.scenario.padRight(20)} '

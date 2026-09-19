@@ -28,12 +28,7 @@ BindingProfile _profile(
   String id, {
   bool isDefault = false,
   List<BindingAsset> assets = const <BindingAsset>[],
-}) => BindingProfile(
-  id: id,
-  name: id,
-  isDefault: isDefault,
-  assets: assets,
-);
+}) => BindingProfile(id: id, name: id, isDefault: isDefault, assets: assets);
 
 BindingAsset _asset(String locator, {String role = 'card'}) =>
     BindingAsset(locator: locator, role: role);
@@ -186,10 +181,7 @@ void main() {
           _bind(r'd:\proj', 'ancestor'),
           _bind(r'd:\projects', 'sibling'),
         ],
-        profiles: <BindingProfile>[
-          _profile('ancestor'),
-          _profile('sibling'),
-        ],
+        profiles: <BindingProfile>[_profile('ancestor'), _profile('sibling')],
       );
 
       expect(
@@ -306,7 +298,10 @@ void main() {
       expect(result.library, 'account#abc');
       // The library, not just the account hash: the caller has to be able to
       // say which library to open.
-      expect(resolutionFailure(result), isA<InjectionLibraryUnavailableException>());
+      expect(
+        resolutionFailure(result),
+        isA<InjectionLibraryUnavailableException>(),
+      );
     });
 
     test('missing asset', () {
@@ -384,7 +379,11 @@ void main() {
           windows: true,
           assetProbe: (_) => WorkspaceAssetState.undecodable,
         ).resolution,
-        resolveWorkspace(r'D:\..\..\x', viewWith(_card), windows: true).resolution,
+        resolveWorkspace(
+          r'D:\..\..\x',
+          viewWith(_card),
+          windows: true,
+        ).resolution,
       };
 
       expect(

@@ -95,20 +95,25 @@ void main() {
       );
     });
 
-    test('a malformed policy falls back to the defaults rather than failing', () async {
-      final resolver = InjectionResolver(
-        assetSource: FakeAssetSource(
-          cards: <String, Character>{'card-a': testCard(now: now)},
-          books: <String, Worldbook>{
-            'book': _bookWithLongKey(
-              now: now,
-              extensions: const <String, dynamic>{'recallPolicy': 'yes please'},
-            ),
-          },
-        ),
-      );
-      expect((await resolver.resolve(_request())).entries, hasLength(1));
-    });
+    test(
+      'a malformed policy falls back to the defaults rather than failing',
+      () async {
+        final resolver = InjectionResolver(
+          assetSource: FakeAssetSource(
+            cards: <String, Character>{'card-a': testCard(now: now)},
+            books: <String, Worldbook>{
+              'book': _bookWithLongKey(
+                now: now,
+                extensions: const <String, dynamic>{
+                  'recallPolicy': 'yes please',
+                },
+              ),
+            },
+          ),
+        );
+        expect((await resolver.resolve(_request())).entries, hasLength(1));
+      },
+    );
   });
 
   group('book-level thresholds', () {
@@ -143,11 +148,7 @@ void main() {
         },
         entries: <WorldbookEntry>[
           for (var i = 0; i < 4; i++)
-            testEntry(
-              uid: '$i',
-              keys: <String>['米雪儿的父亲$i'],
-              content: '父亲$i',
-            ),
+            testEntry(uid: '$i', keys: <String>['米雪儿的父亲$i'], content: '父亲$i'),
         ],
       );
       final resolver = InjectionResolver(
@@ -165,16 +166,10 @@ void main() {
       // Most-permissive-wins, mirroring how recursion depth already merges: one
       // narrowly-tuned book must not constrain the others it is bound with.
       final strict = <String, dynamic>{
-        'recallPolicy': <String, dynamic>{
-          'minScore': 999,
-          'maxCandidates': 1,
-        },
+        'recallPolicy': <String, dynamic>{'minScore': 999, 'maxCandidates': 1},
       };
       final loose = <String, dynamic>{
-        'recallPolicy': <String, dynamic>{
-          'minScore': 0.05,
-          'maxCandidates': 5,
-        },
+        'recallPolicy': <String, dynamic>{'minScore': 0.05, 'maxCandidates': 5},
       };
       final resolver = InjectionResolver(
         assetSource: FakeAssetSource(

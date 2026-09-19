@@ -131,9 +131,9 @@ class BindingsView {
   final List<String> openLibraries;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'profiles': profiles.map((profile) => profile.toJson()).toList(
-      growable: false,
-    ),
+    'profiles': profiles
+        .map((profile) => profile.toJson())
+        .toList(growable: false),
     'workspaces': workspaces
         .map((workspace) => workspace.toJson())
         .toList(growable: false),

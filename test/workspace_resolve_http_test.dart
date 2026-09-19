@@ -45,7 +45,9 @@ Future<InjectionHttpResponse> _resolve(
   body,
   InjectionResolver(
     assetSource: FakeAssetSource(
-      cards: <String, Character>{'c1': testCard(now: DateTime.utc(2026), id: 'c1')},
+      cards: <String, Character>{
+        'c1': testCard(now: DateTime.utc(2026), id: 'c1'),
+      },
     ),
   ),
   bindings: _StubBindings(view ?? _viewWith('local#character/c1')),
@@ -82,10 +84,9 @@ void main() {
   });
 
   test('a closed library is 409, never a silent redirect', () async {
-    final response = await _resolve(
-      <String, dynamic>{'workspacePath': r'D:\Proj'},
-      view: _viewWith('account#abc#character/c1'),
-    );
+    final response = await _resolve(<String, dynamic>{
+      'workspacePath': r'D:\Proj',
+    }, view: _viewWith('account#abc#character/c1'));
 
     expect(response.statusCode, 409);
     expect(response.body['error'], 'library_unavailable');
@@ -96,20 +97,18 @@ void main() {
   });
 
   test('a missing bound asset is 404 with its own code', () async {
-    final response = await _resolve(
-      <String, dynamic>{'workspacePath': r'D:\Proj'},
-      probe: (_) => WorkspaceAssetState.missing,
-    );
+    final response = await _resolve(<String, dynamic>{
+      'workspacePath': r'D:\Proj',
+    }, probe: (_) => WorkspaceAssetState.missing);
 
     expect(response.statusCode, 404);
     expect(response.body['error'], 'asset_file_missing');
   });
 
   test('an undecodable bound asset is 422, not 404 and not 500', () async {
-    final response = await _resolve(
-      <String, dynamic>{'workspacePath': r'D:\Proj'},
-      probe: (_) => WorkspaceAssetState.undecodable,
-    );
+    final response = await _resolve(<String, dynamic>{
+      'workspacePath': r'D:\Proj',
+    }, probe: (_) => WorkspaceAssetState.undecodable);
 
     // The asset is there, so not 404; the service is fine, so not 500.
     expect(response.statusCode, 422);

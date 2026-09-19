@@ -76,7 +76,9 @@ class ResolveInjectionsRecall {
   factory ResolveInjectionsRecall.fromJson(Map<String, dynamic> json) {
     final rawScore = json['minScore'];
     if (rawScore != null && rawScore is! num) {
-      throw const InjectionProtocolException('recall.minScore must be a number');
+      throw const InjectionProtocolException(
+        'recall.minScore must be a number',
+      );
     }
     if (rawScore is num && rawScore < 0) {
       throw const InjectionProtocolException('recall.minScore must be >= 0');
@@ -141,7 +143,8 @@ class ResolveInjectionsRequest {
       throw const InjectionProtocolException('recall must be an object');
     }
     final workspacePath = _optionalString(json, 'workspacePath');
-    final hasWorkspace = workspacePath != null && workspacePath.trim().isNotEmpty;
+    final hasWorkspace =
+        workspacePath != null && workspacePath.trim().isNotEmpty;
     final cardId = _optionalString(json, 'characterCardId') ?? '';
     final bookIds = _stringList(json, 'worldbookIds');
 
@@ -455,8 +458,7 @@ class InjectionLibraryUnavailableException implements Exception {
   String get errorCode => 'library_unavailable';
 
   @override
-  String toString() =>
-      'InjectionLibraryUnavailableException: $message';
+  String toString() => 'InjectionLibraryUnavailableException: $message';
 }
 
 List<String> _stringList(Map<String, dynamic> json, String field) {

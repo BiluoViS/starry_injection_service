@@ -53,7 +53,10 @@ class NormalizedWorkspacePath {
 /// a working directory, and guessing one would bind a workspace the user never
 /// named.
 class WorkspacePathNotNormalizable implements Exception {
-  const WorkspacePathNotNormalizable({required this.path, required this.reason});
+  const WorkspacePathNotNormalizable({
+    required this.path,
+    required this.reason,
+  });
 
   final String path;
   final String reason;
@@ -71,22 +74,14 @@ class WorkspacePathNotNormalizable implements Exception {
 /// Case folding is Windows-only on purpose. POSIX filesystems distinguish
 /// `/home/Proj` from `/home/proj`, so folding there would merge two genuinely
 /// different directories into one binding.
-NormalizedWorkspacePath normalizeWorkspacePath(
-  String path, {
-  bool? windows,
-}) {
+NormalizedWorkspacePath normalizeWorkspacePath(String path, {bool? windows}) {
   final raw = path.trim();
   if (raw.isEmpty) {
-    throw const WorkspacePathNotNormalizable(
-      path: '',
-      reason: 'path is empty',
-    );
+    throw const WorkspacePathNotNormalizable(path: '', reason: 'path is empty');
   }
 
   final isWindows = windows ?? _looksWindows(raw);
-  final context = p.Context(
-    style: isWindows ? p.Style.windows : p.Style.posix,
-  );
+  final context = p.Context(style: isWindows ? p.Style.windows : p.Style.posix);
 
   if (!context.isAbsolute(raw)) {
     // `C:relative` reaches here too: it names a drive but is still relative to
@@ -119,9 +114,7 @@ NormalizedWorkspacePath normalizeWorkspacePath(
   }
 
   final folded = isWindows
-      ? segments
-            .map((segment) => segment.toLowerCase())
-            .toList(growable: false)
+      ? segments.map((segment) => segment.toLowerCase()).toList(growable: false)
       : List<String>.unmodifiable(segments);
 
   return NormalizedWorkspacePath._(
@@ -180,7 +173,8 @@ WorkspaceBindingCandidate<T>? resolveWorkspaceBinding<T>(
   WorkspaceBindingCandidate<T>? best;
   for (final candidate in candidates) {
     if (!workspacePathContains(candidate.path, path)) continue;
-    if (best == null || candidate.path.segments.length > best.path.segments.length) {
+    if (best == null ||
+        candidate.path.segments.length > best.path.segments.length) {
       best = candidate;
     }
   }
@@ -198,7 +192,8 @@ bool _looksWindows(String path) {
   if (path.length >= 2 && path[1] == ':') {
     final letter = path.codeUnitAt(0);
     final isLetter =
-        (letter >= 0x41 && letter <= 0x5A) || (letter >= 0x61 && letter <= 0x7A);
+        (letter >= 0x41 && letter <= 0x5A) ||
+        (letter >= 0x61 && letter <= 0x7A);
     if (isLetter) return true;
   }
   return false;

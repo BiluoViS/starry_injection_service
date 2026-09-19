@@ -104,31 +104,34 @@ void main() {
       });
     });
 
-    test('serving from the device library reports ready with no account', () async {
-      // Readiness is about assets, not identity. A card imported while signed
-      // out lives in the device library and can be injected, so reporting
-      // `not-signed-in` here would tell the user to log in to fix something
-      // that already works. `account` is absent rather than blank: there is no
-      // account to name, and a placeholder name would claim otherwise.
-      final server = await startServer(
-        healthSource: FakeHealthSource(
-          const InjectionHealth.ready(
-            assets: InjectionHealthAssets(characterCards: 3, worldbooks: 1),
+    test(
+      'serving from the device library reports ready with no account',
+      () async {
+        // Readiness is about assets, not identity. A card imported while signed
+        // out lives in the device library and can be injected, so reporting
+        // `not-signed-in` here would tell the user to log in to fix something
+        // that already works. `account` is absent rather than blank: there is no
+        // account to name, and a placeholder name would claim otherwise.
+        final server = await startServer(
+          healthSource: FakeHealthSource(
+            const InjectionHealth.ready(
+              assets: InjectionHealthAssets(characterCards: 3, worldbooks: 1),
+            ),
           ),
-        ),
-      );
-      addTearDown(server.stop);
+        );
+        addTearDown(server.stop);
 
-      final response = await get(server);
+        final response = await get(server);
 
-      expect(response.status, 200);
-      expect(response.json!['status'], 'ready');
-      expect(response.json!.containsKey('account'), isFalse);
-      expect(response.json!['assets'], <String, dynamic>{
-        'characterCards': 3,
-        'worldbooks': 1,
-      });
-    });
+        expect(response.status, 200);
+        expect(response.json!['status'], 'ready');
+        expect(response.json!.containsKey('account'), isFalse);
+        expect(response.json!['assets'], <String, dynamic>{
+          'characterCards': 3,
+          'worldbooks': 1,
+        });
+      },
+    );
 
     test('signed out answers 200, not 401', () async {
       // The whole reason the service outlives the session: a 401 here would be

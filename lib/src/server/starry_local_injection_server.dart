@@ -127,8 +127,9 @@ Future<InjectionHttpResponse> handleResolve(
     // Reporting it as either would send the user hunting for the wrong thing,
     // which is exactly what the previous behaviour did -- a corrupt card
     // surfaced as `unknown characterCard`, i.e. "it was deleted".
-    final status =
-        error.failure == InjectionAssetFailure.undecodable ? 422 : 404;
+    final status = error.failure == InjectionAssetFailure.undecodable
+        ? 422
+        : 404;
     return InjectionHttpResponse(status, <String, dynamic>{
       'error': error.errorCode,
       'message': error.message,
@@ -286,8 +287,7 @@ class StarryLocalInjectionServer {
     // a caller trying to write, and answering it with anything except 405 --
     // including a friendly 200 that ignores the body -- would suggest the write
     // was accepted.
-    final expectedMethod =
-        path == resolveInjectionsPath ? 'POST' : 'GET';
+    final expectedMethod = path == resolveInjectionsPath ? 'POST' : 'GET';
     if (request.method != expectedMethod) {
       return InjectionHttpResponse(405, <String, dynamic>{
         'error': 'method_not_allowed',
@@ -442,10 +442,7 @@ class _AlwaysReadyHealthSource implements InjectionHealthSource {
 
   @override
   Future<InjectionHealth> health() async => const InjectionHealth.ready(
-    account: InjectionHealthAccount(
-      displayName: 'local',
-      accountRef: 'local',
-    ),
+    account: InjectionHealthAccount(displayName: 'local', accountRef: 'local'),
     assets: InjectionHealthAssets(characterCards: 0, worldbooks: 0),
   );
 }

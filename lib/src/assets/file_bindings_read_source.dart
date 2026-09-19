@@ -118,10 +118,7 @@ BindingsView _fullViewFromJson(Map<String, dynamic> json) {
       }
       final locator = _stringOf(rawAsset, 'locator');
       assets.add(
-        BindingAsset(
-          locator: locator,
-          role: _stringOf(rawAsset, 'role'),
-        ),
+        BindingAsset(locator: locator, role: _stringOf(rawAsset, 'role')),
       );
     }
     profiles.add(

@@ -45,20 +45,19 @@ void main() {
         'none',
         '{"cards":[],"worldbooks":[]}',
       );
-      final nothingBound = await handleResolve(
-        <String, dynamic>{'probe': 'hello'},
-        unbound,
-      );
+      final nothingBound = await handleResolve(<String, dynamic>{
+        'probe': 'hello',
+      }, unbound);
 
       final bound = await _resolverFor(
         dir,
         'card',
         '{"cards":[{"id":"c1","file":"${_escape(card.path)}"}],"worldbooks":[]}',
       );
-      final boundNoMatch = await handleResolve(
-        <String, dynamic>{'characterCardId': 'c1', 'probe': 'hello'},
-        bound,
-      );
+      final boundNoMatch = await handleResolve(<String, dynamic>{
+        'characterCardId': 'c1',
+        'probe': 'hello',
+      }, bound);
 
       expect(nothingBound.statusCode, 200);
       expect(boundNoMatch.statusCode, 200);
@@ -74,22 +73,25 @@ void main() {
       expect(boundNoMatch.body['entries'], isEmpty);
     });
 
-    test('an unbound id reports the binding table, not the filesystem', () async {
-      final resolver = await _resolverFor(
-        dir,
-        'ghost',
-        '{"cards":[],"worldbooks":[]}',
-      );
-      final response = await handleResolve(
-        <String, dynamic>{'characterCardId': 'ghost', 'probe': 'hi'},
-        resolver,
-      );
+    test(
+      'an unbound id reports the binding table, not the filesystem',
+      () async {
+        final resolver = await _resolverFor(
+          dir,
+          'ghost',
+          '{"cards":[],"worldbooks":[]}',
+        );
+        final response = await handleResolve(<String, dynamic>{
+          'characterCardId': 'ghost',
+          'probe': 'hi',
+        }, resolver);
 
-      expect(response.statusCode, 404);
-      expect(response.body['error'], 'not_found');
-      expect(response.body['assetId'], 'ghost');
-      expect(response.body['assetKind'], 'characterCard');
-    });
+        expect(response.statusCode, 404);
+        expect(response.body['error'], 'not_found');
+        expect(response.body['assetId'], 'ghost');
+        expect(response.body['assetKind'], 'characterCard');
+      },
+    );
 
     test('a missing file is not reported as an unknown id', () async {
       // The binding declares the id, so telling the user the card is unknown
@@ -99,10 +101,10 @@ void main() {
         'gone',
         '{"cards":[{"id":"c1","file":"absent.json"}],"worldbooks":[]}',
       );
-      final response = await handleResolve(
-        <String, dynamic>{'characterCardId': 'c1', 'probe': 'hi'},
-        resolver,
-      );
+      final response = await handleResolve(<String, dynamic>{
+        'characterCardId': 'c1',
+        'probe': 'hi',
+      }, resolver);
 
       expect(response.statusCode, 404);
       expect(response.body['error'], 'asset_file_missing');
@@ -126,10 +128,10 @@ void main() {
         'broken',
         '{"cards":[{"id":"c1","file":"${_escape(broken.path)}"}],"worldbooks":[]}',
       );
-      final response = await handleResolve(
-        <String, dynamic>{'characterCardId': 'c1', 'probe': 'hi'},
-        resolver,
-      );
+      final response = await handleResolve(<String, dynamic>{
+        'characterCardId': 'c1',
+        'probe': 'hi',
+      }, resolver);
 
       expect(response.statusCode, 422);
       expect(response.statusCode, isNot(404));
@@ -139,31 +141,31 @@ void main() {
       expect(response.body['assetId'], 'c1');
     });
 
-    test('a corrupt worldbook is reported as the worldbook, not the card', () async {
-      final card = File('${dir.path}/ok.card.json');
-      await card.writeAsString('{"name":"Ann","description":"fine"}');
-      final broken = File('${dir.path}/broken.book.json');
-      await broken.writeAsString('not json at all');
+    test(
+      'a corrupt worldbook is reported as the worldbook, not the card',
+      () async {
+        final card = File('${dir.path}/ok.card.json');
+        await card.writeAsString('{"name":"Ann","description":"fine"}');
+        final broken = File('${dir.path}/broken.book.json');
+        await broken.writeAsString('not json at all');
 
-      final resolver = await _resolverFor(
-        dir,
-        'badbook',
-        '{"cards":[{"id":"c1","file":"${_escape(card.path)}"}],'
-        '"worldbooks":[{"id":"w1","file":"${_escape(broken.path)}"}]}',
-      );
-      final response = await handleResolve(
-        <String, dynamic>{
+        final resolver = await _resolverFor(
+          dir,
+          'badbook',
+          '{"cards":[{"id":"c1","file":"${_escape(card.path)}"}],'
+              '"worldbooks":[{"id":"w1","file":"${_escape(broken.path)}"}]}',
+        );
+        final response = await handleResolve(<String, dynamic>{
           'characterCardId': 'c1',
           'worldbookIds': <String>['w1'],
           'probe': 'hi',
-        },
-        resolver,
-      );
+        }, resolver);
 
-      expect(response.statusCode, 422);
-      expect(response.body['assetKind'], 'worldbook');
-      expect(response.body['assetId'], 'w1');
-    });
+        expect(response.statusCode, 422);
+        expect(response.body['assetKind'], 'worldbook');
+        expect(response.body['assetId'], 'w1');
+      },
+    );
 
     test('the four outcomes produce four distinct signals', () async {
       // The point of the task: none of these may collapse into another.
@@ -174,16 +176,15 @@ void main() {
 
       final signals = <String>{};
 
-      final none = await handleResolve(
-        <String, dynamic>{'probe': 'hi'},
-        await _resolverFor(dir, 'q1', '{"cards":[],"worldbooks":[]}'),
-      );
+      final none = await handleResolve(<String, dynamic>{
+        'probe': 'hi',
+      }, await _resolverFor(dir, 'q1', '{"cards":[],"worldbooks":[]}'));
       signals.add('${none.statusCode}:${none.body['outcome']}');
 
-      final unbound = await handleResolve(
-        <String, dynamic>{'characterCardId': 'x', 'probe': 'hi'},
-        await _resolverFor(dir, 'q2', '{"cards":[],"worldbooks":[]}'),
-      );
+      final unbound = await handleResolve(<String, dynamic>{
+        'characterCardId': 'x',
+        'probe': 'hi',
+      }, await _resolverFor(dir, 'q2', '{"cards":[],"worldbooks":[]}'));
       signals.add('${unbound.statusCode}:${unbound.body['error']}');
 
       final missing = await handleResolve(
@@ -202,7 +203,7 @@ void main() {
           dir,
           'q4',
           '{"cards":[{"id":"c1","file":"${_escape(broken.path)}"}],'
-          '"worldbooks":[]}',
+              '"worldbooks":[]}',
         ),
       );
       signals.add('${undecodable.statusCode}:${undecodable.body['error']}');
@@ -242,7 +243,7 @@ void main() {
           dir,
           'leak',
           '{"cards":[{"id":"c1","file":"${_escape(broken.path)}"}],'
-          '"worldbooks":[]}',
+              '"worldbooks":[]}',
         ),
       );
 
@@ -276,7 +277,7 @@ void main() {
           dir,
           'long',
           '{"cards":[{"id":"c1","file":"${_escape(broken.path)}"}],'
-          '"worldbooks":[]}',
+              '"worldbooks":[]}',
         ),
       );
 
@@ -295,20 +296,20 @@ void main() {
         dir,
         'fix',
         '{"cards":[{"id":"c1","file":"${_escape(asset.path)}"}],'
-        '"worldbooks":[]}',
+            '"worldbooks":[]}',
       );
 
-      final before = await handleResolve(
-        <String, dynamic>{'characterCardId': 'c1', 'probe': 'hi'},
-        resolver,
-      );
+      final before = await handleResolve(<String, dynamic>{
+        'characterCardId': 'c1',
+        'probe': 'hi',
+      }, resolver);
       expect(before.statusCode, 422);
 
       await asset.writeAsString('{"name":"Ann","description":"repaired"}');
-      final after = await handleResolve(
-        <String, dynamic>{'characterCardId': 'c1', 'probe': 'hi'},
-        resolver,
-      );
+      final after = await handleResolve(<String, dynamic>{
+        'characterCardId': 'c1',
+        'probe': 'hi',
+      }, resolver);
 
       expect(after.statusCode, 200);
       expect((after.body['card'] as Map?)?['name'], 'Ann');

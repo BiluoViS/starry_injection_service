@@ -38,9 +38,7 @@ void main() {
       Map<String, dynamic> bookJson, {
       Map<String, dynamic>? cardJson,
     }) async {
-      File(
-        '${temp.path}/book.json',
-      ).writeAsStringSync(jsonEncode(bookJson));
+      File('${temp.path}/book.json').writeAsStringSync(jsonEncode(bookJson));
       final binding = <String, dynamic>{
         'worldbooks': <dynamic>[
           <String, dynamic>{'id': 'book-a', 'file': 'book.json'},
@@ -51,13 +49,9 @@ void main() {
           ],
       };
       if (cardJson != null) {
-        File(
-          '${temp.path}/card.json',
-        ).writeAsStringSync(jsonEncode(cardJson));
+        File('${temp.path}/card.json').writeAsStringSync(jsonEncode(cardJson));
       }
-      File(
-        '${temp.path}/binding.json',
-      ).writeAsStringSync(jsonEncode(binding));
+      File('${temp.path}/binding.json').writeAsStringSync(jsonEncode(binding));
       return FileInjectionAssetSource.fromBindingFile(
         '${temp.path}/binding.json',
         parser: CardParseService(),
@@ -163,7 +157,11 @@ void main() {
       expect(entry.secondaryKeys, <String>['s1']);
 
       // Matching semantics — the fields whose loss is invisible at runtime.
-      expect(entry.selectiveLogic, 3, reason: 'AND_ALL, not the AND_ANY default');
+      expect(
+        entry.selectiveLogic,
+        3,
+        reason: 'AND_ALL, not the AND_ANY default',
+      );
       expect(entry.caseSensitive, isTrue);
       expect(entry.matchWholeWords, isTrue);
       expect(entry.constant, isTrue);
@@ -233,10 +231,13 @@ void main() {
       );
 
       expect(compiled.runtimePolicy.budget.tier, 'low');
-      expect(compiled.runtimePolicy.targeting.scanSources, <WorldInfoScanSource>[
-        WorldInfoScanSource.history,
-        WorldInfoScanSource.scenario,
-      ]);
+      expect(
+        compiled.runtimePolicy.targeting.scanSources,
+        <WorldInfoScanSource>[
+          WorldInfoScanSource.history,
+          WorldInfoScanSource.scenario,
+        ],
+      );
     });
 
     test('placeholder fields are deterministic across loads', () async {
@@ -245,7 +246,11 @@ void main() {
       final source = await sourceWith(<String, dynamic>{
         'name': 'Stable Book',
         'entries': <dynamic>[
-          <String, dynamic>{'uid': 's-1', 'content': 'c', 'keys': <String>['a']},
+          <String, dynamic>{
+            'uid': 's-1',
+            'content': 'c',
+            'keys': <String>['a'],
+          },
         ],
       });
 
