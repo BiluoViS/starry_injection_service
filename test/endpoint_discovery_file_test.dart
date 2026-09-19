@@ -9,10 +9,41 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:starry_injection_service/starry_injection_service_dev.dart';
 import 'package:test/test.dart';
+
+/// Samples the permission bits of [args] `[tmpPath, reply, ready, sentinel]`.
+///
+/// This runs in its own isolate, and therefore on its own thread, which is the
+/// whole point: `write()` is synchronous, so an in-isolate check can only ever
+/// run before or after it, never during. Only a concurrent observer can see an
+/// intermediate state, and an intermediate state is exactly what the discovery
+/// file's guarantee is about.
+void _samplePermissions(List<Object> args) {
+  final tmpPath = args[0] as String;
+  final reply = args[1] as SendPort;
+  final ready = args[2] as SendPort;
+  final sentinelPath = args[3] as String;
+
+  ready.send('ready');
+
+  final modes = <int>[];
+  final sentinel = File(sentinelPath);
+  // The hard deadline only exists so a failing test cannot hang the suite.
+  final deadline = DateTime.now().add(const Duration(seconds: 20));
+  while (DateTime.now().isBefore(deadline)) {
+    final stat = FileStat.statSync(tmpPath);
+    if (stat.type != FileSystemEntityType.notFound) {
+      modes.add(stat.mode & 0x1FF);
+    }
+    if (sentinel.existsSync()) break;
+  }
+
+  reply.send(modes);
+}
 
 void main() {
   late Directory temp;
@@ -86,10 +117,12 @@ void main() {
   );
 
   // Narrowing has to happen before the rename, because the rename is what
-  // publishes the path a reader watches. This asserts the observable
-  // consequence: at no point does a readable file sit at path with loose bits.
+  // publishes the path a reader watches. This asserts the final mode only: the
+  // name says what it covers, because an in-isolate check runs either side of a
+  // synchronous `write()`, never during it. The interval itself is the next
+  // test's job.
   test(
-    'the published file is never briefly world-readable',
+    'a rewrite does not widen the published mode again',
     () {
       final file = EndpointDiscoveryFile(path: path);
       file.write(port: 44777, apiKey: 'sk-starry-a');
@@ -97,6 +130,66 @@ void main() {
 
       final mode = File(path).statSync().mode & 0x1FF;
       expect(mode, 0x180, reason: 'a rewrite must not widen the mode again');
+    },
+    skip: Platform.isWindows ? 'POSIX mode bits do not apply on Windows' : null,
+  );
+
+  // The intermediate state, which is where the exposure actually lived.
+  //
+  // The final file was already 0600, so every assertion on the final mode
+  // passed while `endpoint.json.tmp` sat at the umask default (0644 under a
+  // common 022) for the duration of a `chmod` fork/exec. A reader polling a
+  // predictable path needs one instant, not the steady state, so this samples
+  // the `.tmp` from a concurrent isolate instead of inspecting the outcome.
+  test(
+    'the temp file is never group- or world-readable while it exists',
+    () async {
+      final tmpPath = '$path.tmp';
+      final sentinel = p.join(temp.path, 'writes-finished');
+
+      final reply = ReceivePort();
+      final ready = ReceivePort();
+      final isolate = await Isolate.spawn(_samplePermissions, <Object>[
+        tmpPath,
+        reply.sendPort,
+        ready.sendPort,
+        sentinel,
+      ]);
+      addTearDown(() {
+        isolate.kill(priority: Isolate.immediate);
+        reply.close();
+      });
+
+      await ready.first; // do not race the observer's first sample
+      ready.close();
+
+      final file = EndpointDiscoveryFile(path: path);
+      // Several writes: one .tmp lifetime can be missed, eight cannot.
+      for (var i = 0; i < 8; i++) {
+        file.write(port: 44777 + i, apiKey: 'sk-starry-$i');
+        sleep(const Duration(milliseconds: 20));
+      }
+      File(sentinel).writeAsStringSync('done');
+
+      final modes = (await reply.first as List).cast<int>();
+
+      // Without this the test would pass vacuously on a machine where the
+      // observer never managed to stat the .tmp at all.
+      expect(
+        modes,
+        isNotEmpty,
+        reason: 'the observer never saw the temp file, so it proved nothing',
+      );
+
+      final loose = modes.where((mode) => mode & 0x03F != 0).toSet();
+      expect(
+        loose.map((mode) => mode.toRadixString(8)).toList(),
+        isEmpty,
+        reason:
+            'the temp file carries the apiKey; a single group- or '
+            'other-readable instant at a predictable path is the exposure, '
+            'and the final mode cannot reveal it',
+      );
     },
     skip: Platform.isWindows ? 'POSIX mode bits do not apply on Windows' : null,
   );

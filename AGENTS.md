@@ -140,13 +140,33 @@ Flutter app 不另写一份,而是 import 同一个类
 
 ## 4. 安全
 
-- 只绑 loopback(`starry_local_injection_server.dart:205`),token 用
-  `Random.secure()` 取 128 bit(`endpoint_discovery_file.dart:133-140`)。
-- **discovery 文件已收紧到 0600**:`endpoint_discovery_file.dart:98` 调
-  `_restrictToOwner`(实现 `:108-115`)。**chmod 刻意排在 `renameSync` 之前** ——
-  rename 才是"发布"动作,先发布后收紧会留下一个任何本地用户都能读到 token 的
-  窗口。改这一带时不要调换顺序。Windows 跳过(靠 `%APPDATA%` 继承 ACL),
-  chmod 失败被有意吞掉(权限宽松好过服务起不来)。
+- 只绑 loopback(`starry_local_injection_server.dart:203`),token 用
+  `Random.secure()` 取 128 bit(`endpoint_discovery_file.dart:266-273`)。
+- **discovery 文件已收紧到 0600**:`endpoint_discovery_file.dart` 的 `write` 先用
+  `_createOwnerOnly` **以 0600 创建** `.tmp`,再由 `_restrictToOwner` 兜底确认。
+  **收紧刻意排在 `renameSync` 之前** —— rename 才是"发布"动作,先发布后收紧会留下一个
+  任何本地用户都能读到 token 的窗口。改这一带时不要调换顺序。Windows 跳过
+  (靠 `%APPDATA%` 继承 ACL),失败被有意吞掉(权限宽松好过服务起不来),
+  但不再静默:`_warn` 会写 stderr 并记入 `EndpointDiscoveryFile.permissionWarnings`。
+- **为什么是"创建即 0600"而不是"创建后 chmod"**:曾经的实现按 umask 创建 `.tmp`
+  再调 `chmod` **子进程**收紧,于是 apiKey 会在一个可预测路径上以 0644 停留一次
+  fork/exec 的时间。这个窗口是**实测到的**,不是推断:独立观察进程在 8/8 次写入中
+  都抓到 `0o644`,中位 11.0ms(10.0–32.5ms);改为创建即 0600 + 进程内 `chmod(2)`
+  后,同一观察进程在 12/12 次写入中 `0o644` 采样为 **0/1753**,`.tmp` 存活期从
+  ~11ms 降到 ~0.3ms。子进程 `chmod` 实测 ~6.5ms/次,进程内 ~0.002ms/次。
+  **收紧仅靠终值断言看不出来** —— 终值一直是 0600,这正是该窗口长期不可见的原因;
+  钉住它的是 `endpoint_discovery_file_test.dart` 里那条用并发 isolate 采样 `.tmp`
+  的用例。
+- **0600 保证以"文件系统真的执行 ownership 权限"为前提。** 在强制固定权限的挂载上
+  (典型是 WSL 的 DrvFs/9p `/mnt/<盘符>`,一切文件报 `777`、`chmod` 被静默忽略)
+  该保证**不成立**,且这不是代码能修的 —— 本仓实测:`/tmp`(tmpfs)`chmod 600` → `600`,
+  而 `/mnt/d`、`/mnt/c`(`9p aname=drvfs`)`chmod 600` 后仍是 `777`。
+  把 discovery 文件放到这类挂载上,等于把 token 暴露给所有本地用户;
+  `_restrictToOwner` 会在这种情况下产生一条 `permissionWarnings`。
+- **跨 uid 实际窃读未被验证**:本机只有一个普通用户且 `strace` 不可用,
+  上述结论建立在 mode 位与读取观察进程之上,**不是**来自另一账号的 syscall 轨迹。
+  不要在任何地方把它升级成"已证实跨用户窃读"。
+
 
 ## 5. 验证
 
@@ -156,12 +176,22 @@ dart test
 dart format --set-exit-if-changed .
 ```
 
-三条当前全绿(无 issue、261 通过 + 另 2 个 skipped、35 文件 0 changed；前提是本仓的 format 改动已提交)。
+三条当前全绿。**计数随平台不同,必须分开看**:
+
+| 平台 | analyze | test | format |
+|---|---|---|---|
+| Linux(tmpfs,权限位生效) | 无 issue | **264 通过 + 0 skipped** | 35 文件 0 changed |
+| Windows | 无 issue | **261 通过 + 3 skipped** | 35 文件 0 changed |
+
 CI 不检查本包格式(详见 `Starry-Prompt-Compiler/AGENTS.md` 第 4 节),
 提交前自己跑。
 
-那 2 个 skipped 来自 `endpoint_discovery_file_test.dart` 的 POSIX 权限位用例,
-Windows 上跳过、Linux CI 上会实跑(末行应为 `+263`)。
+那 3 个 skipped 来自 `endpoint_discovery_file_test.dart` 的 POSIX 权限位用例
+(两条终值用例 + 一条 `.tmp` 中间态用例),Windows 上跳过、Linux 上会实跑。
+**Windows 全绿对这三条不构成证据** —— 验收权限相关改动必须在 Linux 上跑,
+且 skipped 应为 0。在 Linux 侧跑本仓要用绝对路径的原生 Dart
+(`/home/allen/flutter/bin/cache/dart-sdk/bin/dart`);WSL 里 `which dart`
+可能指向 Windows 版,在 Linux 下不可用。
 
 跑测试时会看到一行 `argument error: unknown --fault mode: "nonsense"`,
 那是 `cli_serve_test.dart` 的**负向用例预期输出**,不是失败。

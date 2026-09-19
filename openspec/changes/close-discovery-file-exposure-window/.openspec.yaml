@@ -1,0 +1,3 @@
+schema: spec-driven
+created: 2026-09-20
+goal: 消除 discovery 文件 .tmp 中间态约 29ms 的 0644 apiKey 暴露窗口，改用进程内权限操作，并补断言中间态的回归测试

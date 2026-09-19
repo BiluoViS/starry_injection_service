@@ -11,10 +11,23 @@
 //     new port cannot erase the healthy instance's file.
 
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:path/path.dart' as p;
+
+/// `creat(path, mode)` — create-or-truncate, honouring `mode` at creation.
+typedef _CreatNative = Int32 Function(Pointer<Uint8>, Uint32);
+typedef _Creat = int Function(Pointer<Uint8>, int);
+typedef _CloseNative = Int32 Function(Int32);
+typedef _Close = int Function(int);
+typedef _ChmodNative = Int32 Function(Pointer<Uint8>, Uint32);
+typedef _Chmod = int Function(Pointer<Uint8>, int);
+typedef _MallocNative = Pointer<Uint8> Function(IntPtr);
+typedef _Malloc = Pointer<Uint8> Function(int);
+typedef _FreeNative = Void Function(Pointer<Uint8>);
+typedef _Free = void Function(Pointer<Uint8>);
 
 /// Reads and writes the endpoint discovery file.
 class EndpointDiscoveryFile {
@@ -79,19 +92,34 @@ class EndpointDiscoveryFile {
 
   /// Writes atomically: a reader never sees a half-written file.
   ///
-  /// The file carries a bearer token, so on POSIX it is narrowed to 0600 before
-  /// the rename -- narrowing after would leave a window in which any local user
-  /// could read the key, and the rename is what publishes it. CONTRACT.md 4 has
-  /// always specified 0600 and the plugin already writes its pending-auth marker
-  /// that way; this side was relying on whatever the process umask happened to
-  /// be, which on a common 022 umask means world-readable.
+  /// The file carries a bearer token, so on POSIX every artifact that holds it is
+  /// owner-only for its whole existence -- not merely by the time the sequence
+  /// finishes. The temp file is *created* 0600 rather than created at the umask
+  /// default and narrowed afterwards: narrowing afterwards can only shrink the
+  /// exposed interval, never remove it. CONTRACT.md 4 has always specified 0600
+  /// and the plugin already writes its pending-auth marker that way.
   ///
-  /// chmod is skipped on Windows, where the mode bits are meaningless and the
-  /// file is protected by inherited ACLs on %APPDATA% instead.
+  /// Narrowing stays *before* the rename, because the rename is what publishes
+  /// the path consumers read; see [_restrictToOwner].
+  ///
+  /// On Windows the mode bits are meaningless and the file is protected by
+  /// inherited ACLs on `%APPDATA%` instead, so the POSIX steps are skipped.
+  ///
+  /// **The 0600 guarantee requires a filesystem that enforces ownership
+  /// permissions.** On mounts that force a fixed permissive mode -- notably WSL's
+  /// DrvFs/9p `/mnt/<drive>` mounts, where every file reports `777` and `chmod`
+  /// is silently ignored -- the mode cannot be narrowed at all and this guarantee
+  /// does not hold. That is a property of the mount, not something this code can
+  /// repair: a deployment that places the discovery file on such a mount exposes
+  /// the token to every local user regardless of what is requested here.
   void write({required int port, required String apiKey}) {
     final file = File(path);
     file.parent.createSync(recursive: true);
     final temp = File('$path.tmp');
+    // Establish the temp file at 0600 *before* it holds the token, so there is
+    // no instant at which the apiKey sits behind umask-default bits. A stale
+    // temp file from a previous crash is truncated by the same call.
+    _createOwnerOnly(temp);
     temp.writeAsStringSync(
       '${jsonEncode(<String, dynamic>{'port': port, 'apiKey': apiKey})}\n',
     );
@@ -99,20 +127,134 @@ class EndpointDiscoveryFile {
     temp.renameSync(path);
   }
 
+  /// Creates [file] empty and owner-only, independent of the process umask.
+  ///
+  /// Best-effort, and for the same reason as [_restrictToOwner]: if this cannot
+  /// be done the write still proceeds, because a service that will not start is
+  /// worse than one whose discovery file is too readable. When it does fail,
+  /// [_restrictToOwner] is still the backstop on the final artifact.
+  static void _createOwnerOnly(File file) {
+    if (Platform.isWindows) return;
+    _withPathBuffer(file.path, (buffer) {
+      final fd = _creat(buffer, _ownerReadWrite);
+      if (fd >= 0) _close(fd);
+    });
+  }
+
   /// Best-effort 0600 on POSIX; a no-op on Windows.
+  ///
+  /// Kept deliberately, even though [_createOwnerOnly] already establishes the
+  /// mode: this is the only thing asserting the *final* artifact's mode, so it
+  /// still catches a future change to the creation path. It also repairs a
+  /// pre-existing temp file that a previous release left behind with loose bits.
+  ///
+  /// This runs **before** `renameSync` on purpose. The rename is what publishes
+  /// the file at the path consumers read, so narrowing afterwards would expose
+  /// the token at exactly the path a reader watches. Do not reorder these.
+  ///
+  /// It is an in-process `chmod(2)` rather than a `chmod(1)` subprocess. The
+  /// subprocess was itself the exposure: its fork/exec held the window open for
+  /// milliseconds (measured ~6.5 ms, against ~0.002 ms for the syscall) while the
+  /// token sat readable.
   ///
   /// Failure is swallowed on purpose: a discovery file with loose permissions is
   /// worse than one with tight permissions, but far better than a service that
-  /// refuses to start because `chmod` was unavailable. The plugin cannot find
-  /// the app at all without this file.
+  /// refuses to start because the mode could not be set. The plugin cannot find
+  /// the app at all without this file. The outcome is reported through
+  /// [permissionWarnings] rather than silently discarded, so a caller can see
+  /// that the guarantee did not hold.
   static void _restrictToOwner(File file) {
     if (Platform.isWindows) return;
+    _withPathBuffer(file.path, (buffer) {
+      if (_chmod(buffer, _ownerReadWrite) != 0) {
+        _warn('chmod(0600) failed for ${file.path}');
+        return;
+      }
+      // chmod reports success on mounts that then ignore it (DrvFs/9p), so the
+      // result is confirmed rather than assumed.
+      final mode = FileStat.statSync(file.path).mode & 0x1FF;
+      if (mode != _ownerReadWrite) {
+        _warn(
+          'discovery file ${file.path} is mode '
+          '${mode.toRadixString(8)}, not 600: this filesystem does not '
+          'enforce ownership permissions, so the apiKey is readable by other '
+          'local users',
+        );
+      }
+    });
+  }
+
+  /// Diagnostics from the most recent permission attempts.
+  ///
+  /// Empty means every artifact reached 0600. Non-empty means the write still
+  /// happened but the confidentiality guarantee did not hold -- the case that
+  /// used to be swallowed without trace.
+  ///
+  /// Capped at [_maxPermissionWarnings], oldest dropped first: on a mount that
+  /// never honours the mode every write would otherwise append here, and this
+  /// list outlives them all. It is a diagnostic surface, not an audit log.
+  static List<String> get permissionWarnings =>
+      List<String>.unmodifiable(_permissionWarnings);
+
+  static const int _maxPermissionWarnings = 32;
+
+  static final List<String> _permissionWarnings = <String>[];
+
+  static void _warn(String message) {
+    _permissionWarnings.add(message);
+    if (_permissionWarnings.length > _maxPermissionWarnings) {
+      _permissionWarnings.removeAt(0);
+    }
+    // Kept to one line on stderr: `bin/serve.dart` logs there too, and the
+    // Flutter host captures it.
+    stderr.writeln('starry-injection discovery-permissions: $message');
+  }
+
+  /// 0600: owner read/write, nothing for group or other.
+  static const int _ownerReadWrite = 384;
+
+  /// Runs [action] with [path] as a NUL-terminated C string.
+  ///
+  /// Every libc failure is contained here, including the lookup itself: a
+  /// platform without these symbols must degrade to "permissions not applied",
+  /// never to "service did not start".
+  static void _withPathBuffer(
+    String path,
+    void Function(Pointer<Uint8>) action,
+  ) {
+    Pointer<Uint8>? buffer;
     try {
-      Process.runSync('chmod', <String>['600', file.path]);
-    } catch (_) {
-      // See above: unreachable chmod must not take the service down.
+      final bytes = utf8.encode(path);
+      buffer = _malloc(bytes.length + 1);
+      if (buffer == nullptr) return;
+      for (var i = 0; i < bytes.length; i++) {
+        buffer[i] = bytes[i];
+      }
+      buffer[bytes.length] = 0;
+      action(buffer);
+    } catch (error) {
+      _warn('could not apply permissions to $path: $error');
+    } finally {
+      if (buffer != null && buffer != nullptr) {
+        _free(buffer);
+      }
     }
   }
+
+  static final DynamicLibrary _libc = DynamicLibrary.process();
+  static final _Creat _creat = _libc.lookupFunction<_CreatNative, _Creat>(
+    'creat',
+  );
+  static final _Close _close = _libc.lookupFunction<_CloseNative, _Close>(
+    'close',
+  );
+  static final _Chmod _chmod = _libc.lookupFunction<_ChmodNative, _Chmod>(
+    'chmod',
+  );
+  static final _Malloc _malloc = _libc.lookupFunction<_MallocNative, _Malloc>(
+    'malloc',
+  );
+  static final _Free _free = _libc.lookupFunction<_FreeNative, _Free>('free');
 
   /// Deletes the file only when it still points at this instance.
   void clearIfOwnedBy({required int port, required String apiKey}) {

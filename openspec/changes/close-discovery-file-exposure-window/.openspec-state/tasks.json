@@ -1,0 +1,937 @@
+{
+  "version": 4,
+  "tasksRevision": "251694f86be0dc3f450f20fd800c200a2b97b09e40e20a85b78bbf1debff0d4f",
+  "reconciledAt": "2026-09-19T19:11:51.408Z",
+  "tasks": {
+    "task_4c6327dd8f1f73b5d7277504": {
+      "id": "task_4c6327dd8f1f73b5d7277504",
+      "taskKey": "1.1",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "1. Baseline capture"
+      ],
+      "ordinal": 1,
+      "description": "1.1 Record the pre-change `dart analyze` / `dart test` / `dart format --set-exit-if-changed .` results. Current known state: 0 issues, 261 passed + 2 skipped on Windows, 35 files 0 changed",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "2a351c9dbc7088699e44bfd47f9f9ca61999ea00f531fa100307674102915035",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "62fd9e92-5882-4ff4-9190-e7fc9f8b2f97",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Pre-change baseline on NATIVE LINUX at unmodified HEAD 0a0375b: analyze='No issues found!' exit 0; test='00:02 +263: All tests passed!' with 0 skipped (both POSIX permission cases actually RAN, because Directory.systemTemp resolves to /tmp = tmpfs which enforces mode bits); format='Formatted 35 files (0 changed)' exit 0. The planned figure '261 passed + 2 skipped' is the WINDOWS shape; on Linux nothing skips.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart analyze; dart test; dart format --set-exit-if-changed .",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 263,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:43:51.876Z"
+        },
+        {
+          "id": "4c16b74e-6d31-403f-9552-a86ccdf96846",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "Windows-side pre-change control taken by stashing the working tree back to HEAD in place (a git worktree could not be used: sibling path dependencies do not resolve there). Windows analyze at HEAD = 'No issues found!' exit 0, confirming the baseline is clean on both platforms. This also established that an intermediate 1311/2104-issue analyzer reading was an artifact of a stale .dart_tool/package_config.json, not of any source state.",
+          "command": "git stash push -u -- lib test AGENTS.md; dart analyze; git stash pop",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:43:51.876Z"
+        },
+        {
+          "id": "04d3a2ca-fdcf-45bd-9d96-087caea8a593",
+          "kind": "manual",
+          "source": "executed",
+          "summary": "Environment pinned: Dart SDK 3.12.2 (stable) linux_x64, invoked by absolute path /home/allen/flutter/bin/cache/dart-sdk/bin/dart because WSL 'which dart' resolves to the Windows build under /mnt/d and is broken under Linux. umask=0022, uid=1000(allen), single non-root user. Windows and Linux 'dart pub get' overwrite each other's .dart_tool/package_config.json, so each platform re-resolves before its own run.",
+          "recordedAt": "2026-09-19T18:43:51.876Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:44:09.867Z"
+    },
+    "task_0def0a0a83e576984f594011": {
+      "id": "task_0def0a0a83e576984f594011",
+      "taskKey": "1.2",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "1. Baseline capture"
+      ],
+      "ordinal": 2,
+      "description": "1.2 Record the observer measurement as the control: `.tmp` at `0o644` on 8 of 8 attempts, median ~29 ms (21.6–38.3 ms)",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "8e38c883a7ad962c8e68f2c6fb1e630ac14f1e3a99dbb8d438ac4aff6ca37263",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "ee0869d4-d974-45c9-8244-317e970051da",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "PRE-FIX CONTROL, independent observer process (separate OS pid, never imports the writer, never reads the final mode; it only lstat-polls the .tmp path while the writer runs). Against unfixed HEAD on /tmp (tmpfs), 8 write attempts: episodes with a group/other-readable sample = 8 of 8; individual loose samples = 17845 of 18882; every episode showed modes {0o600, 0o644}. Loose window per episode: min 10.0 ms, MEDIAN 11.0 ms, max 32.5 ms; observed .tmp lifetime 10.5-34.7 ms. Observer pid 1591721, writer pid 1591751.",
+          "command": "python3 observer.py <path>.tmp <done> <out> &  then: dart run observe_writer.dart <path> 8 <done>",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:45:14.078Z"
+        },
+        {
+          "id": "09ec6026-2618-4bc4-ad43-82e6939f34a1",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "HONEST DEVIATION FROM THE PLANNED FIGURE: the task text predicted 'median ~29 ms (21.6-38.3 ms)'. My re-measurement reproduces the DEFECT identically (0o644 on 8/8 attempts) but the median is 11.0 ms, not ~29 ms, with only the first episode (32.5 ms) landing in the originally quoted band -- consistent with first-call warm-up. The qualitative finding (8/8 loose) is confirmed; the width figure is narrower than planned and should be read as ~11 ms median on this machine. Nothing was tuned to make either number agree.",
+          "recordedAt": "2026-09-19T18:45:14.078Z"
+        },
+        {
+          "id": "9e1dcd27-dab9-4cb6-a3e2-aa12f5cb1fdb",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "Cost attribution measured directly on the same machine: subprocess chmod(1) = 6.498 ms/call (20 calls); in-process chmod(2) via FFI = 0.002 ms/call (200 calls). This is a ~3000x difference and matches the observed window width, confirming the fork/exec -- not the tighten/rename ORDER -- is what held the window open.",
+          "command": "dart run probe_ffi.dart (creat/chmod/close via dart:ffi DynamicLibrary.process())",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:45:14.080Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:45:30.926Z"
+    },
+    "task_d1d110569cee7c711653eb1a": {
+      "id": "task_d1d110569cee7c711653eb1a",
+      "taskKey": "1.3",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "1. Baseline capture"
+      ],
+      "ordinal": 3,
+      "description": "1.3 Note the platform each figure came from. The 2 skipped are the POSIX permission cases; a Windows-green run says nothing about them",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "d35c1a124ed596e8d9e31cf7dbefef861e5a0759f73d1649506924d6235e0b58",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "022fc3b9-2f76-4bf2-bb27-13f3c5f4ea79",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Platform attribution established by running BOTH platforms on the same tree. Post-change: LINUX = '+264: All tests passed!', 0 skipped, and the three POSIX permission cases are individually visible by name in the reporter output ('write restricts the discovery file to owner-only on POSIX', 'a rewrite does not widen the published mode again', 'the temp file is never group- or world-readable while it exists'). WINDOWS = '+261 ~3: All tests passed!' -- 3 SKIPPED with the reason line 'Skip: POSIX mode bits do not apply on Windows'. The delta 264 vs 261 is exactly those 3 cases.",
+          "command": "dart test (Linux, absolute-path SDK) vs dart test (Windows)",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 264,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:46:30.845Z"
+        },
+        {
+          "id": "5ee1e998-6a0b-4e90-a33c-b3385d4308c0",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "WHY the platform matters, measured rather than assumed: the permission cases are only meaningful on a filesystem that enforces ownership bits. /tmp = tmpfs, where a 022-umask touch yields 644 and 'chmod 600' yields 600. /mnt/d and /mnt/c = 9p with 'aname=drvfs', where touch yields 777 and 'chmod 600' STILL yields 777. Directory.systemTemp resolves to /tmp, so the Linux run genuinely exercises the bits; a Windows-green run says nothing about them, and a run rooted on /mnt/* would silently prove nothing.",
+          "command": "stat -f -c %T /tmp; grep ' /mnt/d ' /proc/mounts; umask; chmod 600 probe; stat -c %a probe",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:46:30.845Z"
+        },
+        {
+          "id": "0ed4052d-4c91-4e4d-b8c2-710fd5e7d5be",
+          "kind": "manual",
+          "source": "executed",
+          "summary": "Per-figure platform attribution recorded in AGENTS.md section 5 as a two-row table (Linux 264+0 skipped / Windows 261+3 skipped) rather than a single ambiguous count, with an explicit warning that a Windows-green run is not evidence for the permission cases and that acceptance must run on Linux with skipped=0. The pre-change counts were 263 Linux / 261+2 Windows; the +1 Linux and +1 Windows-skip are the newly added .tmp intermediate-state case.",
+          "recordedAt": "2026-09-19T18:46:30.845Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:46:46.604Z"
+    },
+    "task_85fe99f6a7fe8445d989762f": {
+      "id": "task_85fe99f6a7fe8445d989762f",
+      "taskKey": "2.1",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "2. Regression coverage first"
+      ],
+      "ordinal": 4,
+      "description": "2.1 Add a test that asserts the permission bits of the **intermediate** artifact, not only the final file",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "6fa78d5ef8f1dbb778bafcf57e4d5833db9221fa48cba0a26834829b397677b2",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "e10ce685-09a2-4ea2-8956-779a58d89a0d",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Added 'the temp file is never group- or world-readable while it exists' in test/endpoint_discovery_file_test.dart. It asserts the INTERMEDIATE artifact (endpoint.json.tmp), not the published file. Mechanism: a concurrent Isolate (_samplePermissions) polls FileStat.statSync on the .tmp path while the main isolate performs 8 writes; the collected modes are then checked for any group/other bit (mode & 0x03F). A concurrent observer is required because write() is synchronous -- an in-isolate check can only run before or after it, never during, which is exactly why the existing final-mode tests could never see the window. Post-fix result: 12 passed, 0 failed on Linux.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test test/endpoint_discovery_file_test.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 12,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:47:43.870Z"
+        },
+        {
+          "id": "1dc8b220-58d7-45ca-a8f4-1ff442a4f846",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The test is guarded against passing vacuously: it asserts expect(modes, isNotEmpty, reason: 'the observer never saw the temp file, so it proved nothing') BEFORE checking for loose bits, so a machine where the sampler never manages to stat the .tmp fails loudly instead of reporting a false green. It also does 8 writes rather than 1 (one .tmp lifetime can be missed, eight cannot), carries a 20s hard deadline so a failure cannot hang the suite, and kills the isolate via addTearDown. It reports the offending modes in octal so a failure names the actual mode.",
+          "recordedAt": "2026-09-19T18:47:43.870Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:48:00.686Z"
+    },
+    "task_e83e11b4706c9456da098fe9": {
+      "id": "task_e83e11b4706c9456da098fe9",
+      "taskKey": "2.2",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "2. Regression coverage first"
+      ],
+      "ordinal": 5,
+      "description": "2.2 Run it on native Linux against the **current, unfixed** implementation and confirm it FAILS. A test that was never red proves nothing",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "ab5852cb9cdbfda0f8df03d00abdb1df55c09d2cc058d88edf37afe36bfec2f6",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "b7540b52-29d6-4716-ad98-befae84e3f1b",
+          "kind": "test",
+          "source": "executed",
+          "summary": "RED RUN CONFIRMED on native Linux against the UNFIXED implementation (grep verified 'Process.runSync' still present at endpoint_discovery_file.dart:111 immediately before the run). Result: exit 1, '+5 -1: the temp file is never group- or world-readable while it exists [E]' with the failure text 'Expected: empty / Actual: [\\'644\\']' and the reason line about a single group- or other-readable instant. 11 passed, 1 FAILED. Critically, the two PRE-EXISTING final-mode tests PASSED in the same run -- which is the direct demonstration that final-mode assertions cannot see this window and the new intermediate-state assertion can.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test test/endpoint_discovery_file_test.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 1,
+          "passed": 11,
+          "failed": 1,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:49:00.382Z"
+        },
+        {
+          "id": "d0642bcc-051c-4af9-93e0-8fc26af5019c",
+          "kind": "test",
+          "source": "executed",
+          "summary": "GREEN RUN after the fix, same test file, same machine, same command: exit 0, 12 passed, 0 failed, and the failing case now reports '+5: the temp file is never group- or world-readable while it exists'. The red->green transition is attributable to the implementation change alone; the test body was not modified between the two runs.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test test/endpoint_discovery_file_test.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 12,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:49:00.382Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:49:16.605Z"
+    },
+    "task_c26ab3051e2136ebe039647e": {
+      "id": "task_c26ab3051e2136ebe039647e",
+      "taskKey": "2.3",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "2. Regression coverage first"
+      ],
+      "ordinal": 6,
+      "description": "2.3 Rename the existing test that promises \"never briefly world-readable\" so its name matches what it asserts, or extend its assertions to cover the interval",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "889122d03003596cadd19711c00cd14d71ec6fac4e106d9d0a26124b792ca0e8",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "681bf563-91d9-4865-b82b-624635575d27",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The misleading name was corrected rather than left to mislead. OLD: 'the published file is never briefly world-readable' -- it contained only 'final mode == 0x180' after two write() calls, so the word 'briefly' described an interval it could not observe; that is precisely why the window survived. NEW NAME: 'a rewrite does not widen the published mode again', which states exactly what the body asserts (the final mode after a rewrite). Its comment now also explains WHY it cannot cover the interval: an in-isolate check runs either side of a synchronous write(), never during it, and it points to the new concurrent-isolate test as the case that does cover the interval. The interval promise is therefore kept by a test that can actually fail on it, not by a renamed final-mode check.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:50:14.119Z"
+        },
+        {
+          "id": "a0590b67-0c98-4af7-b1f1-ecdd76f6e464",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Renamed case runs and passes under its new name; reporter line reads '+4: a rewrite does not widen the published mode again'. No test named 'never briefly world-readable' remains in the suite, so no name now promises more than it asserts.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test test/endpoint_discovery_file_test.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 12,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:50:14.119Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:50:30.689Z"
+    },
+    "task_46b9b03a4ce7100a09259f4d": {
+      "id": "task_46b9b03a4ce7100a09259f4d",
+      "taskKey": "3.1",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "3. Close the window"
+      ],
+      "ordinal": 7,
+      "description": "3.1 Create the temporary file owner-only at creation time, rather than at the umask default (`endpoint_discovery_file.dart:91-100`)",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "1f6e9504ac39f8ddea73acadfdd60d7137b09131a4e7e638919c00fcb6ba9131",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "ca394ae4-939b-4e81-a05d-7603366ac7c4",
+          "kind": "review",
+          "source": "executed",
+          "summary": "write() now calls _createOwnerOnly(temp) BEFORE temp.writeAsStringSync(...), so the temp file is established at mode 0600 by creat(path, 384) via dart:ffi -- the mode is supplied at creation and does not depend on the process umask. Previously write() went straight to writeAsStringSync, which creates at the umask default (0644 under a common 022) and only narrowed afterwards. Because creat() also truncates, a stale .tmp left by an earlier crash is reset by the same call rather than inherited with loose bits. dart:ffi is a core library, so no pubspec dependency was added.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:51:33.763Z"
+        },
+        {
+          "id": "94a06d85-b94a-4ebc-9998-177880c213ba",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "The two properties this approach depends on were measured before relying on them, not assumed: (1) 'mode right after creat: 600' -- creat honours the mode at creation under umask 0022; (2) 'mode after writeAsStringSync: 600' -- writing content into an ALREADY EXISTING file preserves its mode, so the subsequent writeAsStringSync cannot re-widen what creat established. Without property (2) this ordering would not have closed the window.",
+          "command": "dart run probe_ffi.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:51:33.763Z"
+        },
+        {
+          "id": "9ad6cdfb-74c6-42f2-88c1-d46215f0bc00",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Observable consequence on Linux/tmpfs: the concurrent-isolate .tmp case passes, and the independent observer process reports 0 of 1979 loose samples across 12 write episodes with .tmp lifetime collapsed from ~11 ms to ~0.3 ms. Pre-change the same observer saw 0o644 in 8 of 8 episodes.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test test/endpoint_discovery_file_test.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 12,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:51:33.763Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:51:51.043Z"
+    },
+    "task_ecdafe53954c67ecd2b717ad": {
+      "id": "task_ecdafe53954c67ecd2b717ad",
+      "taskKey": "3.2",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "3. Close the window"
+      ],
+      "ordinal": 8,
+      "description": "3.2 Replace the `chmod` subprocess at `:108-115` with an in-process permission operation",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "b516075748ef6c5a74d067bb315cddcd666873e59b11969ef4421b16afd27199",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "2835f7b5-0867-48cf-b27b-40f069bbaa96",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The chmod(1) subprocess is gone: grep for 'Process.runSync' in endpoint_discovery_file.dart now returns NO MATCH (it was at :111 before). _restrictToOwner now calls chmod(2) directly through dart:ffi DynamicLibrary.process() lookupFunction('chmod'), so the tighten step costs a syscall instead of a fork/exec. dart:ffi is a core library -- pubspec.yaml was not modified and no new dependency was introduced.",
+          "command": "grep -n 'Process.runSync' lib/src/server/endpoint_discovery_file.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 1,
+          "recordedAt": "2026-09-19T18:52:53.027Z"
+        },
+        {
+          "id": "eb533246-18ba-44dc-9d0a-b7b174f2bbbc",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "Measured on this machine, not quoted from the plan: subprocess chmod(1) = 6.498 ms/call over 20 calls; in-process chmod(2) via FFI = 0.002 ms/call over 200 calls. The planned figures were ~6.3 ms and ~0.2 ms; the subprocess figure matches closely, and the in-process figure came out ~100x BETTER than planned. The observable consequence is the .tmp lifetime dropping from ~11 ms to ~0.3 ms per episode.",
+          "command": "dart run probe_ffi.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:52:53.027Z"
+        },
+        {
+          "id": "2ed840b3-fe78-4c54-b26a-8aa06485b1f8",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Failure containment was preserved rather than traded away for the speed-up. Every libc interaction is wrapped by _withPathBuffer, whose try/catch covers the symbol lookup itself, so a platform lacking creat/chmod/malloc/free degrades to 'permissions not applied' (recorded in permissionWarnings) and never to 'service failed to start'. malloc is null-checked, and free runs in a finally block so the buffer is released on both the success and the throw path. Windows still returns early before any FFI call, preserving the existing %APPDATA%-ACL behaviour.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:52:53.027Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:53:09.800Z"
+    },
+    "task_2f57d490c3aad946208123ab": {
+      "id": "task_2f57d490c3aad946208123ab",
+      "taskKey": "3.3",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "3. Close the window"
+      ],
+      "ordinal": 9,
+      "description": "3.3 Keep the tighten step and keep it BEFORE `renameSync`. `AGENTS.md` §4 records this order as deliberate — rename is the publish action, and tightening after it would be strictly worse. Do not reorder",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "98b1026b0880ef12bd762aadebc868d3c4435232450d96019ab338a2e0ee3a2a",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "47a8e5ba-2a74-46ee-94b9-a8c4df579d93",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Order preserved and verified against the actual source, not assumed. write() reads, in statement order: :117 file.parent.createSync -> :118 final temp = File('$path.tmp') -> :122 _createOwnerOnly(temp) -> :123 temp.writeAsStringSync(...) -> :126 _restrictToOwner(temp) -> :127 temp.renameSync(path). The tighten step (:126) is still strictly BEFORE the publish step (:127); nothing was reordered. Note the fix ADDED a step earlier in the sequence (:122) rather than moving the existing one.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:54:24.828Z"
+        },
+        {
+          "id": "51e7c7aa-03c3-46d8-ab5e-e76b70b04898",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The rationale is now protected against a future reader concluding 'the order was the bug'. The _restrictToOwner dartdoc states explicitly that it runs before renameSync on purpose, that rename is what publishes the file at the path consumers read, that narrowing afterwards would expose the token at exactly that path, and 'Do not reorder these.' It also records that the SUBPROCESS was the bug, not the order. AGENTS.md section 4 carries the same statement, so the constraint survives in both the code and the repo guide.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:54:24.828Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:54:44.794Z"
+    },
+    "task_ebf5941789af3bf4d77639d2": {
+      "id": "task_ebf5941789af3bf4d77639d2",
+      "taskKey": "3.4",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "3. Close the window"
+      ],
+      "ordinal": 10,
+      "description": "3.4 Keep swallowing a permission failure so the service still starts, but make the outcome observable rather than silent",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "84f5e090d9b27eb2962d3d94796b50c3db5dcefc611a2248b8f8d843590736a5",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "a0d504f2-d63d-4200-b46f-efa434e77ebd",
+          "kind": "test",
+          "source": "executed",
+          "summary": "BOTH HALVES verified behaviourally by driving the real write() against two filesystems in one run. (a) STILL SWALLOWS -- on DrvFs, where chmod is silently ignored: 'write succeeded: true', published mode 777, and the file still round-trips ('contents intact: port=44777 apiKey=sk-starry-w'), so a mount that cannot honour the mode does NOT prevent the service from publishing a usable discovery file. (b) NO LONGER SILENT -- the same run emitted exactly 1 new warning, both on stderr ('starry-injection discovery-permissions: discovery file ... is mode 777, not 600: this filesystem does not enforce ownership permissions, so the apiKey is readable by other local users') and in EndpointDiscoveryFile.permissionWarnings. (c) NO FALSE ALARMS -- the tmpfs leg of the same run reported mode 600 with 'new warnings: 0'.",
+          "command": "dart run warn_probe.dart /tmp /mnt/d/Starry-1.07/starry_injection_service/.dart_tool",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:55:49.612Z"
+        },
+        {
+          "id": "7e860aa3-f6b2-423f-9f2e-c8ab307bf7d4",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Detection does not rely on the chmod return code alone. chmod(2) returns 0 on DrvFs and the mode still stays 777, so _restrictToOwner re-stats the file and compares against 0600, reporting a warning when they differ. A success return is therefore confirmed rather than trusted -- without this the DrvFs case would have been silently reported as a success.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:55:49.612Z"
+        },
+        {
+          "id": "5d9e6b97-0bf6-41db-8f57-58dad0278ccb",
+          "kind": "test",
+          "source": "executed",
+          "summary": "DEFECT I INTRODUCED AND THEN FIXED, recorded rather than quietly corrected: my first version of permissionWarnings was an unbounded static List, so on a mount that never honours the mode a long-running service would append one entry per write forever. I capped it at 32 (oldest dropped first) and then verified the bound rather than assuming it: 40 consecutive writes on DrvFs yield 'permissionWarnings size: 32' and the file still reads back (port=44816). Linux gates re-run green after the cap edit (analyze 0 issues, 264 passed, format 0 changed).",
+          "command": "dart run cap_probe.dart (40 writes on DrvFs)",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:55:49.612Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:56:06.755Z"
+    },
+    "task_6b65824a19de3929a61353e4": {
+      "id": "task_6b65824a19de3929a61353e4",
+      "taskKey": "3.5",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "3. Close the window"
+      ],
+      "ordinal": 11,
+      "description": "3.5 Re-run 2.1 on native Linux and confirm it now passes",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "2c1146765785fa4972d9a7ff9d8bb628d45f0b5319cd01e93b1211ed9cb8778b",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "80602eb7-6898-4039-877b-0cf068a3b935",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Same test, same machine, same command as the red run, re-run on native Linux after the fix: exit 0, 12 passed, 0 failed, 0 skipped. The previously failing case is reported as '+5: the temp file is never group- or world-readable while it exists'. Prior red result on the unfixed build was exit 1 with 11 passed / 1 failed and 'Actual: [\\'644\\']', so the ONLY thing that changed between the two runs is the implementation.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test test/endpoint_discovery_file_test.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 12,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:57:10.610Z"
+        },
+        {
+          "id": "4d64c8cb-4dc8-4fcb-9b0f-61476b182c4f",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Confirmed in the FULL suite too, not just the single file: '00:02 +264: All tests passed!' with 0 skipped on Linux, and the three POSIX permission cases individually named in the reporter output. Re-run once more after the permissionWarnings cap edit and still 264 passed, so the green result is stable across the later edit rather than a one-off.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 264,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T18:57:10.610Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:57:28.378Z"
+    },
+    "task_d31cf8726bbdda6aa391cb2b": {
+      "id": "task_d31cf8726bbdda6aa391cb2b",
+      "taskKey": "3.6",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "3. Close the window"
+      ],
+      "ordinal": 12,
+      "description": "3.6 Re-run the observer measurement and confirm zero `0o644` samples across at least as many attempts as the original 8",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "59fd48b7d997d486f1b1b5014f965368c9cdbfa809a0a9f0aee92c6d81936541",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "fa897dd9-e16c-4dfc-b3fa-d2c0df0f60f8",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "POST-FIX RE-MEASUREMENT with the SAME independent observer process and the same harness as the pre-fix control, on /tmp (tmpfs), 12 write attempts -- MORE than the original 8 as the task requires. Result: episodes containing a group/other-readable sample = 0 of 12; individual loose samples = 0 of 1979; NO sample showed 0o644 (or any other loose mode). Observed .tmp lifetime collapsed from 10.5-34.7 ms to roughly 0.2-0.3 ms per episode (first two episodes 7.0 ms and 10.4 ms from process warm-up). Pre-fix the identical装置 saw 0o644 in 8 of 8.",
+          "command": "python3 observer.py <path>.tmp <sentinel> <out> &  then: /home/allen/flutter/bin/cache/dart-sdk/bin/dart run observe_writer.dart <path> 12 <sentinel>",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T18:59:24.952Z"
+        },
+        {
+          "id": "394b5cb8-e90e-40cb-851e-ec7ec01daea7",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The zero result is NOT a sampling miss, and that distinction was checked rather than assumed. All 12 of 12 episodes were actually OBSERVED by the observer (it recorded the .tmp appearing and disappearing in each one), so 'no loose sample' is a positive finding about a window that was watched, not silence from a watcher that missed it. The observer is a separate OS process that never imports the writer and never reads the published file's final mode -- it only lstat-polls <path>.tmp -- so this evidence does not rest on inferring the interval from the final mode bits.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:59:24.952Z"
+        },
+        {
+          "id": "6a3471e1-4331-4702-a65d-6bb7715d83d8",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "SCOPE LIMIT, stated so no later summary can upgrade it: this measurement shows the .tmp no longer PRESENTS group/other-readable mode bits to another process during its lifetime. It does NOT demonstrate an actual cross-uid read of the apiKey before the fix, because this machine has a single non-root user and strace is unavailable. The finding rests on mode bits plus a reading observer process, not on a syscall trace from a second account.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T18:59:24.952Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T18:59:44.259Z"
+    },
+    "task_0a3c8c50cb903491cbf3df7e": {
+      "id": "task_0a3c8c50cb903491cbf3df7e",
+      "taskKey": "4.1",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "4. Document what cannot be fixed here"
+      ],
+      "ordinal": 13,
+      "description": "4.1 State the DrvFs (`/mnt/*`) limitation in the same place the 0600 guarantee is stated — mode resolves to `777` there and the guarantee does not hold",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "4c0e7be6c4c186c19c77d31caf7862a89a8ef6178cbd5e0e623b2784ca63299d",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "cb4b5098-af2b-4b3d-b84d-3d391bd9cb09",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The DrvFs limitation is stated IN THE SAME PLACE as the 0600 guarantee, not in a separate note. AGENTS.md section 4 states the guarantee at line 145 ('discovery file tightened to 0600', describing _createOwnerOnly creating the .tmp at 0600 with _restrictToOwner as the backstop), and lines 160-163 immediately follow with the precondition: the 0600 guarantee ASSUMES the filesystem actually enforces ownership permissions; on mounts with fixed permissions -- typically WSL DrvFs/9p /mnt/<drive>, where every file reports 777 and chmod is silently ignored -- the guarantee does NOT hold. Verified against the file on disk by grep, not from memory.",
+          "command": "Select-String -Path AGENTS.md -Pattern 'DrvFs|0600|777'",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:01:30.355Z"
+        },
+        {
+          "id": "a1aa981a-65e8-4827-a8e8-efd47e57dee6",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "The documented limitation is backed by a measurement on this machine rather than quoted from folklore, and the measured figures are written into the same AGENTS.md entry (line 163): /tmp is tmpfs and honours the bits (022-umask touch -> 644, chmod 600 -> 600), while /mnt/d and /mnt/c are 9p with 'aname=drvfs' and report 777 BOTH after touch AND after 'chmod 600'. So on those mounts chmod returns success and the mode never changes.",
+          "command": "stat -f -c %T /tmp; grep ' /mnt/d ' /proc/mounts; touch probe; chmod 600 probe; stat -c %a probe",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:01:30.355Z"
+        },
+        {
+          "id": "a9ee4e4b-e247-4fcf-a0fc-ccb296b04e05",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The limitation is also stated at the second place a reader meets the guarantee -- the code itself. The write()/_restrictToOwner dartdoc in endpoint_discovery_file.dart (lines 106-113) records that Windows relies on inherited %APPDATA% ACLs so the POSIX steps are skipped, and that DrvFs/9p /mnt/<drive> mounts report 777 with chmod silently ignored. A deployment on such a mount therefore also produces a runtime permissionWarnings entry, so the limitation is visible in docs, in code, and at runtime rather than in docs alone.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:01:30.355Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:01:46.216Z"
+    },
+    "task_ee5fe83e0d80366d4dfa2768": {
+      "id": "task_ee5fe83e0d80366d4dfa2768",
+      "taskKey": "4.2",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "4. Document what cannot be fixed here"
+      ],
+      "ordinal": 14,
+      "description": "4.2 Record that cross-uid theft was NOT demonstrated: single non-root user, `strace` unavailable. The finding rests on mode bits plus a reading observer. Do not let any summary upgrade this",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "f315dbe25affcfc7d65894bc28a34ef45c4d69ade5a9f3d5b3b4c6faf1e1bf55",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "53245aec-a078-43af-8eb3-13759faed7e6",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The caveat is written into AGENTS.md section 4 as its own entry (line 166 onward): cross-uid theft was NOT demonstrated -- this machine has only one ordinary user and strace is unavailable, so the conclusion rests on mode bits plus a reading observer process and MUST NOT be stated as 'proven cross-user theft'. Verified against the file on disk by grep rather than recalled.",
+          "command": "Select-String -Path AGENTS.md -Pattern 'cross-uid|strace|mode bits|observer'",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:02:44.906Z"
+        },
+        {
+          "id": "9e464953-b44a-4f86-96b3-0a208f62a55a",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "The honest boundary of what WAS established: an independent observer process (separate pid, never importing the writer) saw the .tmp presenting mode 0o644 in 8 of 8 pre-fix write episodes, i.e. the file DID advertise group/other-readable permission bits for a measurable interval (median 11.0 ms here). What was NOT established is a second uid actually opening that path and reading the apiKey out of it. Those are different claims and only the first has evidence.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:02:44.906Z"
+        },
+        {
+          "id": "46e8b844-e863-4074-90ff-c7a5c138399a",
+          "kind": "review",
+          "source": "executed",
+          "summary": "The task says 'do not let any summary upgrade this', so the caveat was placed where a summary writer will hit it rather than in one spot only: it is in AGENTS.md section 4, and the identical scope limit is recorded as its own evidence entry on task 3.6 (the observer measurement) so the measurement and its limit travel together. The wording used consistently is 'not verified / rests on mode bits plus a reading observer', never 'confirmed cross-user theft'. My own final report uses the same wording and classes cross-uid theft as executed-but-unverifiable-in-this-environment.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:02:44.906Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:03:01.316Z"
+    },
+    "task_79fe59c3fd7185e45f2c7417": {
+      "id": "task_79fe59c3fd7185e45f2c7417",
+      "taskKey": "4.3",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "4. Document what cannot be fixed here"
+      ],
+      "ordinal": 15,
+      "description": "4.3 Confirm the change touched neither the file's contents, its location, nor the consumer contract",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "8a1249d3f70235430221ab39f2be84e4c382b63e2b4d772ad837ac02c11d0f01",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "f6fdffd0-3044-44e8-9a46-190b4bc94071",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Checked by filtering the ACTUAL diff for lines touching the contract, not by asserting from memory. Across all changed lines in endpoint_discovery_file.dart the only contract-adjacent hit is a DOC COMMENT rewording ('file is protected by inherited ACLs on %APPDATA% instead.' -> 'inherited ACLs on `%APPDATA%` instead, so the POSIX steps are skipped.'). Not one changed line touches defaultPath(), the 'endpoint.json' filename, the jsonEncode payload, the XDG_CONFIG_HOME/APPDATA branch selection, read()'s decoding, or clearIfOwnedBy(). CONTENTS: still exactly jsonEncode({'port': port, 'apiKey': apiKey}) plus a trailing newline. LOCATION: defaultPath() still resolves %APPDATA%\\Starry\\endpoint.json on Windows, the AppData / Application Support / XDG_CONFIG_HOME branches untouched. CONSUMER CONTRACT: read() still returns (port: int, apiKey: String) and still rejects a non-int port or blank apiKey identically.",
+          "command": "git diff -U0 -- lib/src/server/endpoint_discovery_file.dart | Where-Object { $_ -match '^[+-][^+-]' } | Where-Object { $_ -match 'defaultPath|endpoint.json|jsonEncode|XDG_CONFIG_HOME|APPDATA|clearIfOwnedBy|decoded\\[' }",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:04:05.111Z"
+        },
+        {
+          "id": "93bc434b-e4a9-4d75-a412-7549c773298c",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Blast radius bounded by the diff itself: exactly 3 tracked files changed -- AGENTS.md (+50/-?), lib/src/server/endpoint_discovery_file.dart (+168 region), test/endpoint_discovery_file_test.dart (+99 region); 291 insertions, 26 deletions total. pubspec.yaml is NOT among them (dart:ffi is a core library, so no dependency was added). No consumer-side file was touched. The only untracked entries are the OpenSpec directories themselves.",
+          "command": "git diff --stat; git status --short",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:04:05.111Z"
+        },
+        {
+          "id": "7936226c-c9e7-4587-8738-191258df1361",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Behavioural confirmation rather than diff-reading alone: the pre-existing round-trip and takeover tests that assert the payload and path contract (read-back of port/apiKey, clearIfOwnedBy ownership semantics, stale-file handling) all still pass unchanged -- 264 passed / 0 failed / 0 skipped on Linux. Separately, the two-filesystem warn probe read the published file back intact after a real write (port=44777 apiKey=sk-starry-w), so the file a consumer reads is byte-compatible with before.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 264,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T19:04:05.111Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:04:21.690Z"
+    },
+    "task_e3d71897fc8f904bf5fdb14e": {
+      "id": "task_e3d71897fc8f904bf5fdb14e",
+      "taskKey": "4.4",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "4. Document what cannot be fixed here"
+      ],
+      "ordinal": 16,
+      "description": "4.4 Confirm Linux discovery path alignment with the plugin was not modified — it is already correct and out of scope",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "6fc3e672a2ff5cba18b373a520d97e8cba34465684ce27f6ea338792ff3843f4",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "9b8f1362-7f1f-45c6-a90b-ce23c46251b2",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Confirmed NOT MODIFIED by inspecting the diff, not by assertion. defaultPath() still contains its original three-way resolution: %APPDATA%\\Starry\\endpoint.json on Windows, ~/Library/Application Support/... on macOS, and XDG_CONFIG_HOME (falling back to the ~/.config-style path) elsewhere -- and NOT ONE of those lines appears as a +/- line in the diff. The Linux branch a plugin consumer depends on is byte-identical to HEAD.",
+          "command": "git diff -U0 -- lib/src/server/endpoint_discovery_file.dart | Select-String 'XDG_CONFIG_HOME|Application Support|AppData'",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:05:22.147Z"
+        },
+        {
+          "id": "79bdda5f-d994-46d6-8815-ae8d7937b810",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Scope discipline: path alignment was treated as out of scope and left alone even though this change's own verification work ran on Linux and would have made 'while I am here' edits easy to justify. The change is confined to HOW the file's permission bits are established (create-at-0600 plus in-process chmod) and to observability of a permission failure; WHERE the file lives was not touched in any of the 3 changed files. No plugin-side or consumer-side repository was opened at all, per the task's repo boundaries.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:05:22.147Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:05:40.642Z"
+    },
+    "task_d3be247153dca82b7582ce7f": {
+      "id": "task_d3be247153dca82b7582ce7f",
+      "taskKey": "5.1",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "5. Gate verification"
+      ],
+      "ordinal": 17,
+      "description": "5.1 `dart analyze`",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "06b9b299d11e44dc52993b39788069dbaadc85a2ae097bb161a7f5ee73e0f748",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "0de08efc-3062-485d-9b32-99dfda5eb617",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "Re-run against the CURRENT tree (not quoting an earlier run) on native Linux, immediately after 'dart pub get' re-resolved the package config for this platform: output 'Analyzing starry_injection_service... / No issues found!' with analyze exit=0. Windows earlier gave the same 'No issues found!' exit 0 on this tree.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart analyze",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:07:31.680Z"
+        },
+        {
+          "id": "16b1f33c-52bf-4d56-9378-9602f3bb731f",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "A clean analyze here is a real signal rather than luck, because the one thing that made analyze lie in this repo was investigated rather than ignored: Windows and Linux 'dart pub get' overwrite each other's .dart_tool/package_config.json, which previously produced readings of 1311 and 2104 issues, none of them in the changed files. The fix is to re-resolve per platform, which this run did first ('pub get ok'). A 0-issue result on a stale config is the state to distrust; this one is not that.",
+          "command": "dart pub get (Linux) before analyze",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:07:31.680Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:07:49.189Z"
+    },
+    "task_21dcfaac576839dd39514bf2": {
+      "id": "task_21dcfaac576839dd39514bf2",
+      "taskKey": "5.2",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "5. Gate verification"
+      ],
+      "ordinal": 18,
+      "description": "5.2 `dart test` on native Linux — the two POSIX cases MUST run, not skip; expect the trailing count to include them",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "605f94ed2235b614aff7155f26a7c13a878d4724d5c6de4e92ced2cbce6e38ce",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "983ea2a5-5b80-475c-9d6a-8b9c152deee6",
+          "kind": "test",
+          "source": "executed",
+          "summary": "Re-run on the CURRENT tree on NATIVE Linux (absolute-path SDK /home/allen/flutter/bin/cache/dart-sdk/bin/dart, after a Linux-side 'dart pub get'): '00:02 +264: All tests passed!'. Trailing count 264 with NO '~N' skip segment, i.e. skipped = 0, which is the condition this task requires.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 264,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T19:09:07.223Z"
+        },
+        {
+          "id": "af9f2092-9937-4635-aaff-a769ebbc1948",
+          "kind": "test",
+          "source": "executed",
+          "summary": "The POSIX cases were confirmed to RUN by name rather than inferred from the aggregate count -- an aggregate can hide a skip. The expanded reporter prints each one as a passing case: '+3: write restricts the discovery file to owner-only on POSIX', '+4: a rewrite does not widen the published mode again', '+5: the temp file is never group- or world-readable while it exists', then '+12: All tests passed!'. No 'Skip:' line appears anywhere in the Linux output.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart test test/endpoint_discovery_file_test.dart -r expanded",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "passed": 12,
+          "failed": 0,
+          "skipped": 0,
+          "recordedAt": "2026-09-19T19:09:07.223Z"
+        },
+        {
+          "id": "34353a2b-42c4-4425-8e9f-b057d9c2a227",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "DEVIATION FROM THE TASK TEXT, stated rather than glossed: this task says 'the TWO POSIX cases'. There are now THREE, because item 2.1 added the .tmp intermediate-state case to the two pre-existing final-mode cases. All three run on Linux (0 skipped); on Windows all three skip with 'Skip: POSIX mode bits do not apply on Windows', giving '+261 ~3'. The count moved 263 -> 264 on Linux and 261+2skip -> 261+3skip on Windows, and that single-unit delta is attributable to the new test, nothing else.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:09:07.223Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:09:23.934Z"
+    },
+    "task_065fef786e3e6e23ba4f42de": {
+      "id": "task_065fef786e3e6e23ba4f42de",
+      "taskKey": "5.3",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "5. Gate verification"
+      ],
+      "ordinal": 19,
+      "description": "5.3 `dart format --set-exit-if-changed .`",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "db78e6fd2029e4bbbb709e9102672258fa184de4ba4ab0034db7759936cad36b",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "cfc3d1d8-8bf7-4005-beae-f1a8f76afd6d",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "Re-run on the CURRENT tree on native Linux: 'Formatted 35 files (0 changed) in 0.58 seconds.' with format exit=0. With --set-exit-if-changed, exit 0 means the formatter rewrote nothing, i.e. all three edited files were already canonically formatted. Windows gave the same 0-changed result on this tree.",
+          "command": "/home/allen/flutter/bin/cache/dart-sdk/bin/dart format --set-exit-if-changed .",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:10:15.162Z"
+        },
+        {
+          "id": "0ac2ae39-4d0a-45f7-bf32-8839eecce5bd",
+          "kind": "review",
+          "source": "executed",
+          "summary": "One thing the format gate does NOT check was handled separately rather than assumed safe: line endings. The files on disk are CRLF and Windows git has core.autocrlf=true while the WSL git does not, which makes WSL 'git status' report a fully symmetric 7560-insertion / 7560-deletion diff across 33 files -- a pure line-ending reporting artifact, not real modifications (Windows-side git status is clean). CRLF was therefore preserved deliberately through every edit and verified afterwards by counting terminators: endpoint_discovery_file.dart 283 CRLF / 0 bare LF, endpoint_discovery_file_test.dart 254 / 0, AGENTS.md 210 / 0. Without this the change would have silently rewritten every line of three files.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:10:15.162Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:10:30.699Z"
+    },
+    "task_55c9f74200fa3007437368ea": {
+      "id": "task_55c9f74200fa3007437368ea",
+      "taskKey": "5.4",
+      "file": "openspec/changes/close-discovery-file-exposure-window/tasks.md",
+      "sectionPath": [
+        "5. Gate verification"
+      ],
+      "ordinal": 20,
+      "description": "5.4 Compare against 1.1 and confirm every delta is attributable to an item above",
+      "sourceClaim": "completed",
+      "sourceFingerprint": "92c01759281fdb379c4b4afb5b148ec6fdbcc90081842107b83f82f47cb650af",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "1dc57a3f-6495-4ceb-9de4-e6ae4b4c75a1",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "BASELINE (1.1, Linux, HEAD 0a0375b) vs FINAL (same machine, current tree), each figure reconciled individually. analyze: 0 issues -> 0 issues, NO DELTA. format: 'Formatted 35 files (0 changed)' -> identical, NO DELTA (same 35 files: the 3 edited files were already tracked, none added or removed). test: 263 passed / 0 skipped -> 264 passed / 0 skipped, DELTA = +1 passed, attributable entirely to item 2.1 (the new .tmp intermediate-state case). Windows: 261+2 skipped -> 261+3 skipped, DELTA = +1 skipped, the same new case skipping under 'POSIX mode bits do not apply on Windows'. There is no unexplained residue: every gate figure is either unchanged or moved by exactly the one test item 2.1 added.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:11:34.457Z"
+        },
+        {
+          "id": "5e4767a3-ca30-4a91-b021-8ba8e14a746a",
+          "kind": "review",
+          "source": "executed",
+          "summary": "Non-gate deltas reconciled to items as well. 3 files changed: endpoint_discovery_file.dart -> items 3.1/3.2/3.3/3.4 (create-at-0600, in-process chmod, order preserved, observable warnings); endpoint_discovery_file_test.dart -> items 2.1/2.3 (new intermediate-state case, misleading name corrected); AGENTS.md -> items 4.1/4.2 plus the section-5 platform table from 1.3. pubspec.yaml unchanged (no new dependency) and no fourth file appears. Nothing in the diff lacks a corresponding task item.",
+          "command": "git diff --stat",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-19T19:11:34.457Z"
+        },
+        {
+          "id": "da68826f-e902-4bca-91f5-563e6bd1e985",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "TWO BASELINE FIGURES IN THE PLAN WERE WRONG AND ARE CORRECTED RATHER THAN MATCHED. (a) Item 1.1 quotes '261 passed + 2 skipped' as the pre-change state; that is the WINDOWS shape. On native Linux the pre-change baseline is 263 passed / 0 skipped, because Directory.systemTemp resolves to /tmp (tmpfs) where the mode bits are enforced, so the POSIX cases run instead of skipping. (b) Item 1.2 predicts a median window of ~29 ms (21.6-38.3 ms); the measured median on this machine is 11.0 ms, with only the first (warm-up) episode at 32.5 ms inside the quoted band. The qualitative defect reproduced exactly (0o644 on 8/8), so the comparison stands -- but the correct baseline numbers are the measured ones and nothing was adjusted to make the planned figures come true.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:11:34.457Z"
+        },
+        {
+          "id": "20b07bfe-5779-40df-bdc2-8ac9befd63ca",
+          "kind": "manual",
+          "source": "executed",
+          "summary": "NOT EXECUTED, declared rather than silently omitted: tool/failopen_matrix.dart (the manual fail-open matrix) was not run. It is not part of 'dart test' and this change does not touch fail-open semantics -- it alters how the discovery file's permission bits are established and how a permission failure is surfaced. So no baseline figure for it exists in 1.1 and no delta is claimed for it. Also not done, because the task never asked for it: nothing was committed; all three files remain as uncommitted working-tree changes.",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "recordedAt": "2026-09-19T19:11:34.457Z"
+        }
+      ],
+      "evidenceCorrections": [],
+      "reconciliation": "matched",
+      "updatedAt": "2026-09-19T19:11:51.408Z"
+    }
+  },
+  "staleTaskIds": [],
+  "diagnostics": []
+}
