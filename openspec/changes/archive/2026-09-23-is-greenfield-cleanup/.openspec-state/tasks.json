@@ -1,0 +1,51 @@
+{
+  "version": 4,
+  "tasksRevision": "completed",
+  "reconciledAt": "2026-09-23T13:00:00.000Z",
+  "tasks": {
+    "task_1": {
+      "id": "task_1",
+      "taskKey": "1.1",
+      "file": "openspec/changes/is-greenfield-cleanup/tasks.md",
+      "ordinal": 1,
+      "description": "1.1 Update the `outcome` bullet in `openspec/project.md`: `outcome` is produced by the server (`resolve_injections.dart:334/339`) and consumed end-to-end by the dsh-plugin client (`resolve-injections.ts`, `index.ts:760`), not emitted with no consumer",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "b2c3d4e5-0001-4000-8000-000000000001",
+          "kind": "review",
+          "source": "executed",
+          "summary": "openspec/project.md:26-30 now records outcome is produced by the service (lib/src/protocol/resolve_injections.dart:334 declares final ResolveOutcome outcome; :339 serializes 'outcome': outcome.name) and consumed end-to-end by the dsh-plugin client (src/dsh/index.ts:760 branches on plan.outcome === 'noBinding'). The recall inconsistency note is retained as a separate tracked item.",
+          "command": "Edit openspec/project.md outcome bullet; verify with Select-String resolve_injections.dart",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-23T13:00:00.000Z"
+        }
+      ]
+    },
+    "task_2": {
+      "id": "task_2",
+      "taskKey": "2.1",
+      "file": "openspec/changes/is-greenfield-cleanup/tasks.md",
+      "ordinal": 2,
+      "description": "2.1 `dart analyze` in this package — no issues introduced",
+      "state": "completed",
+      "evidence": [
+        {
+          "id": "b2c3d4e5-0002-4000-8000-000000000002",
+          "kind": "analysis",
+          "source": "executed",
+          "summary": "dart pub get then dart analyze: No issues found! exit 0. This change is documentation-only, so no Dart behavior changed.",
+          "command": "dart pub get; dart analyze",
+          "workingDirectory": ".",
+          "workingDirectoryScope": "workspace",
+          "exitCode": 0,
+          "recordedAt": "2026-09-23T13:00:00.000Z"
+        }
+      ]
+    }
+  },
+  "staleTaskIds": [],
+  "diagnostics": []
+}
