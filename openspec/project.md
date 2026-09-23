@@ -23,6 +23,9 @@ Local loopback service that exposes resolved prompt injections to external plugi
   the subprocess overhead is the direct cause of the window width.
 - Existing POSIX tests assert only the final file mode, so the window stays invisible to them.
 - On DrvFs (`/mnt/*`) the resulting mode is `777`, so the 0600 guarantee does not hold there.
-- `outcome` is emitted unconditionally but has no consumer; `recall` wiring is inconsistent
-  between the injection path and the host application path.
+- `outcome` is produced by this service and consumed end-to-end by the dsh-plugin client. The
+  server serializes it on the resolve response (`lib/src/protocol/resolve_injections.dart:334,339`);
+  the plugin reads `body.outcome` and branches on `plan.outcome === "noBinding"`
+  (`starry-dsh-plugin/src/dsh/index.ts:760`). `recall` wiring is still inconsistent between the
+  injection path and the host application path and is tracked separately.
 - Resource locator parsing exists three times / four functions inside this package.
