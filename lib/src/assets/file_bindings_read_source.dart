@@ -24,6 +24,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../application/workspace_resolution.dart';
 import '../server/bindings_read_source.dart';
 
 /// The library every bare-id binding is attributed to.
@@ -88,9 +89,6 @@ class FileBindingsReadSource implements BindingsReadSource {
 
   @override
   Future<BindingsView> read() async => _view;
-
-  /// The view this source will serve, exposed so the carrier can report it.
-  BindingsView get view => _view;
 }
 
 BindingsView _viewFromJson(Map<String, dynamic> json) {
@@ -155,7 +153,7 @@ BindingsView _fullViewFromJson(Map<String, dynamic> json) {
   };
   for (final profile in profiles) {
     for (final asset in profile.assets) {
-      final library = _libraryOf(asset.locator);
+      final library = libraryOfLocator(asset.locator);
       if (library != null) libraries.add(library);
     }
   }
@@ -264,16 +262,6 @@ List<BindingAsset> _assetsFromShort(Map<String, dynamic> json) {
 /// Expands a bare id into a device-library locator, leaving full ones alone.
 String _expandLocator(String value, String type) =>
     value.contains('/') ? value : '$deviceLibraryWire#$type/$value';
-
-/// The library portion of a locator, mirroring `libraryOfLocator`.
-String? _libraryOf(String locator) {
-  final slash = locator.lastIndexOf('/');
-  if (slash <= 0) return null;
-  final head = locator.substring(0, slash);
-  final hash = head.lastIndexOf('#');
-  if (hash <= 0) return null;
-  return head.substring(0, hash);
-}
 
 List<dynamic> _listOf(Map<String, dynamic> json, String key) {
   final dynamic value = json[key];

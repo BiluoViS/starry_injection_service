@@ -426,20 +426,6 @@ void main() {
       expect(result.assets, isEmpty);
       expect(resolutionFailure(result), isNull);
     });
-
-    test('the failure detail never carries asset contents', () {
-      final result = resolveWorkspace(
-        r'D:\Proj',
-        viewWith(_card),
-        windows: true,
-        assetProbe: (_) => WorkspaceAssetState.undecodable,
-      );
-      final json = result.toJson();
-      expect(json['resolution'], 'undecodableAsset');
-      expect(json['assetLocator'], _card);
-      // Only identifiers, never prose.
-      expect(json.toString(), isNot(contains('description')));
-    });
   });
 
   group('8.5 the locator library split', () {

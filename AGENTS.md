@@ -101,7 +101,7 @@ Flutter app 不另写一份,而是 import 同一个类
 **Linux discovery 两侧路径已完全对齐**,不要再当故障修:
 
 - 服务端写 `$XDG_CONFIG_HOME/Starry/endpoint.json`
-  (`endpoint_discovery_file.dart:50-53`),否则 `$HOME/.config/Starry/endpoint.json`(`:54-59`)
+  (`endpoint_discovery_file.dart:63-66`),否则 `$HOME/.config/Starry/endpoint.json`(`:67-72`)
 - 客户端按同样顺序查找这两个路径(`src/client/discovery.ts:70-77`)
 - 目录段 `Starry/`、文件名 `endpoint.json`、`XDG_CONFIG_HOME` 空白值判定语义
   三项**全部逐字对齐**;Linux 已是独立 `else if` 分支,旧的 macOS 误分类已移除
@@ -109,11 +109,12 @@ Flutter app 不另写一份,而是 import 同一个类
 
 ## 3. 重复与未接线
 
-**locator 解析**在服务端有 3 个文件 / 4 个函数各自手写 `lastIndexOf`:
+**locator 解析**在服务端有 type / id 两份手写 `lastIndexOf` 实现,加公开的
+library 解析一处:
 
-- 取 library:`workspace_resolution.dart:159`(公开 `libraryOfLocator`)与
-  `file_bindings_read_source.dart:269`(私有 `_libraryOf`)——
-  **两者逐字节等价(含错误分支),可直接合并,无需先对齐**
+- 取 library:只剩 `workspace_resolution.dart:139` 的公开 `libraryOfLocator`。
+  `file_bindings_read_source.dart` 曾有一份逐字节等价的私有 `_libraryOf`,
+  已删除,该处现直接调 `libraryOfLocator`。
 - 取 type / id:`workspace_request_rewrite.dart:30` 与 `:22` —— 各仅一份。
   其 `hash < 0` 与 library 版 `hash <= 0` 的差异**是语义所需**
   (type 在 `#` 右侧,`#` 在下标 0 时 type 仍可解析),**不要"对齐"掉**
@@ -123,12 +124,10 @@ Flutter app 不另写一份,而是 import 同一个类
 
 **零调用项**(删前仍需确认不是对外契约):
 
-- `WorkspaceResolutionResult.isResolved`(`workspace_resolution.dart:133`)—— 零引用
-- `WorkspaceResolutionResult.toJson()`(`:135`)—— 仅 `test/workspace_resolution_test.dart:437`
-- `resolutionFailure()`(`:314`)—— 仅测试;生产走 `workspace_request_rewrite.dart:99-128` 的等价 throw
-- `FileBindingsReadSource.view`(`file_bindings_read_source.dart:93`)—— 零引用。
-  承诺它的是**该 getter 自己的 dartdoc**("exposed so the carrier can report it"),
-  不是 CONTRACT.md;唯一 carrier `bin/serve.dart` 确实没 report 它
+- `WorkspaceResolutionResult.isResolved` / `toJson()`、`FileBindingsReadSource.view`
+  已删除(均零引用;`toJson()` 仅自身测试,那条测试一并移除)。
+- `resolutionFailure()`(`workspace_resolution.dart:294`)—— 仅测试;
+  生产走 `workspace_request_rewrite.dart:99-128` 的等价 throw
 
 **`starry_injection_service_dev.dart` 的三个导出不要按零引用删** ——
 使用方在 IDE 里不显眼:

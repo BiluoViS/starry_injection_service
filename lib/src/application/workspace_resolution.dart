@@ -129,26 +129,6 @@ class WorkspaceResolutionResult {
 
   /// Human-readable detail, never containing asset contents.
   final String? detail;
-
-  bool get isResolved => resolution == WorkspaceResolution.resolved;
-
-  Map<String, dynamic> toJson() => <String, dynamic>{
-    'resolution': resolution.name,
-    if (profileId != null) 'profileId': profileId,
-    if (matchedPath != null) 'matchedPath': matchedPath,
-    if (library != null) 'library': library,
-    if (assetLocator != null) 'assetLocator': assetLocator,
-    if (detail != null) 'detail': detail,
-    'assets': assets
-        .map(
-          (asset) => <String, dynamic>{
-            'locator': asset.locator,
-            'role': asset.role,
-            'library': asset.library,
-          },
-        )
-        .toList(growable: false),
-  };
 }
 
 /// Extracts the library portion of a locator wire value.
