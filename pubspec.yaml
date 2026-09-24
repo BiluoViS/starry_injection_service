@@ -19,7 +19,7 @@ dependencies:
   starry_domain_entities:
     path: ../starry_domain_entities
   starry_prompt_compiler:
-    path: ../Starry-Prompt-Compiler
+    path: ../starry_prompt_compiler
 
 dev_dependencies:
   lints: ^5.1.1

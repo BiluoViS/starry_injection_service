@@ -6,7 +6,7 @@ Starry 的本地注入服务:`/v1/injections:resolve` 端点的**唯一实现**�
 (`starry_prompt_compiler`)。
 
 Flutter app 不另写一份,而是 import 同一个类
-(`Starry-Flutter-Frontend/lib/features/starry/data/services/injection_service_host.dart:69`),
+(`starry/lib/features/starry/data/services/injection_service_host.dart:69`),
 只换 assetSource / healthSource / bindingsSource。这不是装饰性要求:
 `injection_resolver.dart:10-13` 记录了曾经存在的第二份 Node mock 实现,
 它的 matcher 是朴素子串匹配,`matchWholeWords` / `caseSensitive` /
@@ -29,7 +29,7 @@ Flutter app 不另写一份,而是 import 同一个类
 `buildFromExecutionPlan`(全仓搜这两个名字,命中 0)。
 
 这是刻意的架构分工,但必须知道它的代价。`buildPlan`
-(`Starry-Prompt-Compiler/lib/src/planner/prompt_execution_planner.dart:20-75`)
+(`starry_prompt_compiler/lib/src/planner/prompt_execution_planner.dart:20-75`)
 **不是纯组装**,它还包含:
 
 | 阶段 | 位置 | 内容 |
@@ -134,7 +134,7 @@ library 解析一处:
 
 - `bin/serve.dart:24`(三个导出全用到)
 - `tool/failopen_matrix.dart:26`(手工 fail-open 验收矩阵,不在 `dart test` 内)
-- **跨仓生产使用**:`Starry-Flutter-Frontend/.../injection_service_host.dart:24`,
+- **跨仓生产使用**:`starry/.../injection_service_host.dart:24`,
   以 `show EndpointDiscoveryFile` 限定导入
 
 ## 4. 安全
@@ -182,7 +182,7 @@ dart format --set-exit-if-changed .
 | Linux(tmpfs,权限位生效) | 无 issue | **264 通过 + 0 skipped** | 35 文件 0 changed |
 | Windows | 无 issue | **261 通过 + 3 skipped** | 35 文件 0 changed |
 
-CI 不检查本包格式(详见 `Starry-Prompt-Compiler/AGENTS.md` 第 4 节),
+CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
 提交前自己跑。
 
 那 3 个 skipped 来自 `endpoint_discovery_file_test.dart` 的 POSIX 权限位用例
