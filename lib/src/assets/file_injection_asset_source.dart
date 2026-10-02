@@ -320,10 +320,8 @@ class FileInjectionAssetSource implements InjectionAssetSource {
       keys: model.keys,
       secondaryKeys: model.secondaryKeys,
       enabled: model.enabled,
-      // `position` is an int in the draft model and a string in the runtime
-      // model; the canonical spelling is what `worldInfoPositionFromString`
-      // parses.
-      position: positionNumberToString(model.position),
+      // `position` is already a canonical String spelling on the domain model.
+      position: model.position,
       role: model.role,
       // Cross-mapped on purpose: the draft's `order` is display order, and the
       // runtime model's `entryOrder` is the same concept. Injection priority
