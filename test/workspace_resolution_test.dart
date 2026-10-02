@@ -11,6 +11,8 @@
 // pass even if two of them returned the same thing, and two failures that look
 // alike is precisely the defect worth preventing.
 
+import 'dart:convert';
+
 import 'package:starry_injection_service/starry_injection_service.dart';
 import 'package:test/test.dart';
 
@@ -347,7 +349,7 @@ void main() {
       expect(result.resolution, WorkspaceResolution.undecodableAsset);
     });
 
-    test('all six outcomes are mutually distinct', () {
+    test('all seven outcomes are mutually distinct', () {
       // The point of the task. Asserting each in isolation would pass even if
       // two returned the same value.
       final outcomes = <WorkspaceResolution>{
@@ -384,31 +386,125 @@ void main() {
           viewWith(_card),
           windows: true,
         ).resolution,
+        resolveWorkspace(
+          r'D:\Proj',
+          _view(
+            workspaces: <WorkspaceBinding>[_bind(r'd:\proj', 'ghost')],
+            profiles: <BindingProfile>[_profile('default', isDefault: true)],
+          ),
+          windows: true,
+        ).resolution,
       };
 
       expect(
         outcomes,
-        hasLength(6),
+        hasLength(7),
         reason: 'each situation needs its own outcome, got $outcomes',
       );
       expect(outcomes, containsAll(WorkspaceResolution.values));
     });
 
-    test('a broken profile reference is not silently "nothing bound"', () {
-      // The user configured something and it is now broken; a bare noBinding
-      // with no detail would read as "you never set this up".
-      final result = resolveWorkspace(
-        r'D:\Proj',
-        _view(
+    test(
+      'a broken profile reference is reported, not resolved as nothing bound',
+      () {
+        // The user configured D:\Proj, but the profile it points at was deleted.
+        // A bare noBinding read as "you never set this up", and falling through to
+        // the default profile would inject the wrong card. Both are forbidden.
+        final view = _view(
           workspaces: <WorkspaceBinding>[_bind(r'd:\proj', 'ghost')],
-          profiles: <BindingProfile>[_profile('other')],
-        ),
-        windows: true,
-      );
+          profiles: <BindingProfile>[
+            _profile(
+              'default',
+              isDefault: true,
+              assets: <BindingAsset>[_asset(_card)],
+            ),
+          ],
+        );
 
-      expect(result.resolution, WorkspaceResolution.noBinding);
-      expect(result.detail, contains('unknown profile'));
-    });
+        final result = resolveWorkspace(r'D:\Proj', view, windows: true);
+
+        expect(result.resolution, WorkspaceResolution.bindingBroken);
+        // The dangling id is preserved; the default profile is NOT substituted.
+        expect(result.profileId, 'ghost');
+        expect(result.profileId, isNot('default'));
+        expect(result.assets, isEmpty);
+        expect(result.detail, contains('profile'));
+        expect(
+          resolutionFailure(result),
+          isA<InjectionBindingBrokenException>(),
+        );
+      },
+    );
+
+    test(
+      'a corrupt row targeting this workspace does not fall to a parent binding',
+      () {
+        // The user's SPECIFIC binding for D:\Proj has a corrupt stored key; a
+        // valid, shallower parent binding exists and would otherwise win by
+        // longest-match. Silently using the parent injects the wrong character.
+        final view = _view(
+          workspaces: <WorkspaceBinding>[
+            WorkspaceBinding(
+              normalizedPath: 'corrupt!!',
+              profileId: 'specific',
+              displayPath: r'D:\Proj',
+            ),
+            _bind(r'd:\', 'parent'),
+          ],
+          profiles: <BindingProfile>[
+            _profile('specific'),
+            _profile('parent'),
+            _profile('default', isDefault: true),
+          ],
+        );
+
+        final result = resolveWorkspace(r'D:\Proj', view, windows: true);
+
+        expect(result.resolution, WorkspaceResolution.bindingBroken);
+        // The row's own id, never the parent's and never the default.
+        expect(result.profileId, 'specific');
+        expect(result.profileId, isNot('parent'));
+        expect(result.profileId, isNot('default'));
+        expect(result.assets, isEmpty);
+      },
+    );
+
+    test(
+      'a corrupt row targeting this workspace does not fall to the default profile',
+      () {
+        // No clean row at all: the corrupt row is the only binding for D:\Proj.
+        // Without this gate it would be skipped and the default card injected.
+        final view = _view(
+          workspaces: <WorkspaceBinding>[
+            WorkspaceBinding(
+              normalizedPath: 'corrupt!!',
+              profileId: 'specific',
+              displayPath: r'D:\Proj',
+            ),
+          ],
+          profiles: <BindingProfile>[
+            _profile('specific'),
+            _profile(
+              'default',
+              isDefault: true,
+              assets: <BindingAsset>[_asset(_card)],
+            ),
+          ],
+        );
+
+        final result = resolveWorkspace(r'D:\Proj', view, windows: true);
+
+        expect(result.resolution, WorkspaceResolution.bindingBroken);
+        expect(result.profileId, 'specific');
+        expect(result.profileId, isNot('default'));
+        // The default card must not be substituted into this workspace.
+        expect(result.assets, isEmpty);
+        expect(
+          resolutionFailure(result),
+          isA<InjectionBindingBrokenException>(),
+        );
+      },
+    );
 
     test('an empty profile resolves rather than failing', () {
       // A deliberately empty binding is a legitimate configuration, and must
@@ -440,6 +536,157 @@ void main() {
       expect(libraryOfLocator('nonsense'), isNull);
       expect(libraryOfLocator('local#character'), isNull);
       expect(libraryOfLocator('/leading'), isNull);
+    });
+  });
+
+  group('ignored broken bindings summary', () {
+    test('a clean view reports no ignored rows', () {
+      final view = _view(
+        workspaces: <WorkspaceBinding>[_bind(r'd:\proj', 'good')],
+        profiles: <BindingProfile>[_profile('good')],
+      );
+      final summary = summarizeIgnoredBrokenBindings(view);
+      expect(summary.count, 0);
+      expect(summary.entries, isEmpty);
+    });
+
+    test('an unrelated broken row is skipped and reported', () {
+      // The row's key is garbage and does not recover to the request. It must
+      // NOT block resolution, and it must show up in the summary.
+      const secretPath = r'C:\Users\someone\very\private\project';
+      final view = _view(
+        workspaces: <WorkspaceBinding>[
+          const WorkspaceBinding(
+            normalizedPath: 'not-an-absolute-path',
+            profileId: 'ghost',
+          ),
+          _bind(r'd:\proj', 'good'),
+        ],
+        profiles: <BindingProfile>[_profile('good')],
+      );
+
+      // Resolution: the clean row wins, the broken row does not block.
+      final result = resolveWorkspace(r'D:\Proj', view, windows: true);
+      expect(result.resolution, WorkspaceResolution.resolved);
+      expect(result.profileId, 'good');
+
+      // Summary: the broken row is visible, with a reason and a safe id.
+      final summary = summarizeIgnoredBrokenBindings(view);
+      expect(summary.count, 1);
+      final entry = summary.entries.single;
+      expect(entry.reason, 'un-normalizable-path');
+      expect(entry.profileId, 'ghost');
+      expect(entry.safeId, isNotEmpty);
+      // The safe id is a short hex token, not the path.
+      expect(entry.safeId, isNot(contains('not-an-absolute-path')));
+      expect(entry.safeId.length, lessThanOrEqualTo(16));
+      expect(entry.safeId, isNot(contains(secretPath)));
+    });
+
+    test('multiple broken rows are counted', () {
+      final view = _view(
+        workspaces: <WorkspaceBinding>[
+          const WorkspaceBinding(normalizedPath: ';;;', profileId: 'a'),
+          const WorkspaceBinding(normalizedPath: '', profileId: 'b'),
+          const WorkspaceBinding(
+            normalizedPath: 'relative/path',
+            profileId: 'c',
+          ),
+          _bind(r'd:\proj', 'good'),
+        ],
+        profiles: <BindingProfile>[_profile('good')],
+      );
+
+      final summary = summarizeIgnoredBrokenBindings(view);
+      expect(summary.count, 3);
+      expect(
+        summary.entries.map((e) => e.profileId),
+        containsAll(['a', 'b', 'c']),
+      );
+    });
+
+    test('the summary never echoes the stored path or display path', () {
+      // The whole point: a diagnostics row must not publish where on disk the
+      // broken workspace lives. The safeId is a one-way hash, not the path.
+      const secretNormalized = r'D:\TopSecret\Project\Alpha';
+      const secretDisplay = r'D:\TopSecret\Project\Alpha (copy)';
+      final view = _view(
+        workspaces: <WorkspaceBinding>[
+          const WorkspaceBinding(
+            normalizedPath: 'corrupt!!',
+            profileId: 'ghost',
+            displayPath: secretDisplay,
+          ),
+        ],
+      );
+
+      final summary = summarizeIgnoredBrokenBindings(view, windows: true);
+      final json = summary.toJson();
+      final encoded = jsonEncode(json);
+
+      expect(encoded, isNot(contains(secretNormalized)));
+      expect(encoded, isNot(contains(secretDisplay)));
+      expect(encoded, isNot(contains('corrupt!!')));
+      // The profile id is safe to carry.
+      expect(encoded, contains('ghost'));
+      // The safe id itself is present and is a short hex string.
+      final entry = summary.entries.single;
+      expect(RegExp(r'^[0-9a-f]+$').hasMatch(entry.safeId), isTrue);
+    });
+
+    test(
+      'a broken row that recovers to the request still 409s, not silent',
+      () {
+        // The summary lists un-normalizable rows regardless of request context,
+        // but resolution itself must still promote a row that recovers to THIS
+        // workspace to 409 (not silently skip it).
+        final view = _view(
+          workspaces: <WorkspaceBinding>[
+            WorkspaceBinding(
+              normalizedPath: 'corrupt!!',
+              profileId: 'specific',
+              displayPath: r'D:\Proj',
+            ),
+          ],
+          profiles: <BindingProfile>[
+            _profile('specific'),
+            _profile('default', isDefault: true),
+          ],
+        );
+
+        final result = resolveWorkspace(r'D:\Proj', view, windows: true);
+        expect(result.resolution, WorkspaceResolution.bindingBroken);
+        expect(result.profileId, 'specific');
+
+        // The summary still sees the row as un-normalizable on its key.
+        final summary = summarizeIgnoredBrokenBindings(view);
+        expect(summary.count, 1);
+        expect(summary.entries.single.profileId, 'specific');
+      },
+    );
+
+    test('a cross-OS path is not broken: it auto-detects and normalizes', () {
+      // A Windows key on a Linux server auto-detects as Windows and normalizes
+      // cleanly. It is not a "broken" row -- it is an inactive binding. The
+      // summary must not flag it as garbage.
+      final view = _view(
+        workspaces: <WorkspaceBinding>[_bind(r'd:\proj', 'good')],
+        profiles: <BindingProfile>[_profile('good')],
+      );
+
+      final summary = summarizeIgnoredBrokenBindings(view);
+      expect(summary.count, 0);
+    });
+
+    test('the safe id is stable across calls', () {
+      final row = const WorkspaceBinding(
+        normalizedPath: 'garbage',
+        profileId: 'ghost',
+      );
+      final view = _view(workspaces: <WorkspaceBinding>[row]);
+      final a = summarizeIgnoredBrokenBindings(view).entries.single.safeId;
+      final b = summarizeIgnoredBrokenBindings(view).entries.single.safeId;
+      expect(a, b);
     });
   });
 }

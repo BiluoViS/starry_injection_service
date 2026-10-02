@@ -118,6 +118,16 @@ Future<InjectionHttpResponse> handleResolve(
       if (error.kind != null) 'assetKind': error.kind,
       if (error.id != null) 'assetId': error.id,
     });
+  } on InjectionBindingBrokenException catch (error) {
+    // 409, same reasoning as library_unavailable: the request is well-formed and
+    // the conflict is with stored state. A 200 empty plan would read as "never
+    // configured", and the default profile must not be substituted. The message
+    // carries the dangling profile id only -- never the matched absolute path.
+    return InjectionHttpResponse(409, <String, dynamic>{
+      'error': error.errorCode,
+      'message': error.message,
+      if (error.profileId != null) 'profileId': error.profileId,
+    });
   } on InjectionAssetNotFoundException catch (error) {
     // Four outcomes have to stay distinguishable, because each sends the user
     // somewhere different. An unbound id is a binding-table problem (404); a
@@ -204,7 +214,63 @@ class StarryLocalInjectionServer {
     // off-box, and binding "any" would expose a user's cards to the network.
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     _server = server;
-    server.listen(_handle, onError: (Object error) => _log('socket error'));
+    server.listen(_handle, onError: _onSocketError);
+  }
+
+  void _onSocketError(Object error) {
+    _log('socket error: ${describeSocketError(error)}');
+  }
+
+  /// Renders a transport-level stream error as a safe single-line diagnostic.
+  ///
+  /// Kept as a pure, static formatter so the exact line a dropped connection
+  /// produces can be pinned without driving a real socket. Preserves the error
+  /// runtime type and the numeric [OSError] code (directly, or wrapped in a
+  /// [SocketException]); the free-text message is run through [_sanitizeMessage]
+  /// rather than recorded verbatim, because an OS message can quote the path it
+  /// failed on.
+  ///
+  /// Deliberately never uses `error.toString()`: that can carry arbitrary text,
+  /// and a diagnostics line must not grow an absolute filesystem path by accident.
+  static String describeSocketError(Object error) {
+    final osError = error is OSError
+        ? error
+        : error is SocketException
+        ? error.osError
+        : null;
+    if (osError != null) {
+      return '${error.runtimeType} code=${osError.errorCode} '
+          'message=${_sanitizeMessage(osError.message)}';
+    }
+    return error.runtimeType.toString();
+  }
+
+  /// Conservative, local redaction for a transport error message.
+  ///
+  /// This package cannot import the host's sanitizer, so the guarantee is made
+  /// here and kept deliberately narrow:
+  ///
+  ///   * absolute path shapes (UNC, Windows drive, POSIX absolute) are replaced
+  ///     with `<path>`;
+  ///   * the message is collapsed to a single line and length-capped;
+  ///   * non-path text survives, so a generic message like
+  ///     "Connection reset by peer" stays readable.
+  ///
+  /// It errs toward redacting rather than toward preserving -- leaking a home
+  /// directory is the failure this guards against, and over-redacting a harmless
+  /// word costs nothing.
+  static String _sanitizeMessage(String raw) {
+    var out = raw;
+    // UNC: \\server\share.
+    out = out.replaceAll(RegExp(r'\\\\[^\s\r\n]*'), '<path>');
+    // Windows drive paths: C:\dir, C:/dir.
+    out = out.replaceAll(RegExp(r'[a-zA-Z]:[\\/][^\s\r\n]*'), '<path>');
+    // POSIX absolute paths: a slash-led token.
+    out = out.replaceAll(RegExp(r'(?<=^|\s)/[^\s\r\n]*'), '<path>');
+    // Single line + cap.
+    out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (out.length > 160) out = '${out.substring(0, 160)}…';
+    return out.isEmpty ? '<empty>' : out;
   }
 
   Future<void> stop() async {
@@ -228,7 +294,13 @@ class StarryLocalInjectionServer {
       _logRequest(request, effective, started);
     } catch (error) {
       // Deliberately terse: an error path must not echo card or worldbook text.
-      _log('unhandled error while serving ${request.uri.path}');
+      // Recording the runtimeType makes a 500 diagnosable (which kind of thing
+      // blew up) without recording its message -- that can quote a filesystem
+      // path or private asset text.
+      _log(
+        'unhandled error while serving ${request.uri.path}: '
+        '${error.runtimeType}',
+      );
       request.response
         ..statusCode = status
         ..headers.contentType = ContentType.json
@@ -319,7 +391,17 @@ class StarryLocalInjectionServer {
 
     if (path == bindingsPath) {
       final view = await bindingsSource.read();
-      return InjectionHttpResponse(200, view.toJson());
+      // Additively report stored rows whose path key will not normalize on this
+      // platform. They are silently skipped during resolution (or surface as
+      // 409 when they recover to the request); this is the diagnostic surface
+      // that makes the skipped ones visible without changing resolve. The
+      // summary carries no path -- only a one-way id, a reason, and the profile
+      // id.
+      final body = view.toJson();
+      body['ignoredBrokenBindings'] = summarizeIgnoredBrokenBindings(
+        view,
+      ).toJson();
+      return InjectionHttpResponse(200, body);
     }
 
     // The body must actually be JSON. A caller sending form-encoded or plain text

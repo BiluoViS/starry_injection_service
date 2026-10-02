@@ -461,6 +461,45 @@ class InjectionLibraryUnavailableException implements Exception {
   String toString() => 'InjectionLibraryUnavailableException: $message';
 }
 
+/// A stored workspace binding matched the request, but the profile it points at
+/// no longer exists.
+///
+/// Reported as HTTP 409, the same family as [InjectionLibraryUnavailableException]:
+/// the request is well-formed -- the host sent a valid absolute path -- so this
+/// is neither a bad request (400) nor a missing asset (404) nor a broken service
+/// (500). The conflict is with stored state: a profile the binding referenced was
+/// deleted.
+///
+/// The outcome this type exists to prevent is the silent fallback. A 200 empty
+/// plan reads as "nothing is bound here", which hides a broken configuration; and
+/// re-resolving against the default profile would inject the default card into a
+/// workspace the user deliberately pointed elsewhere -- the wrong persona, looking
+/// like success. The fail-safe answer is "do not inject anything here", surfaced
+/// so the binding is repaired.
+///
+/// The [profileId] is a short identifier, never a filesystem path; the matched
+/// absolute path is deliberately not carried here, because a diagnostics row must
+/// not leak where on disk the workspace lives.
+class InjectionBindingBrokenException implements Exception {
+  const InjectionBindingBrokenException({this.profileId, this.detail});
+
+  /// The dangling profile id, for a diagnostics row. Never a filesystem path.
+  final String? profileId;
+
+  /// Human-readable detail, never containing an absolute path or asset text.
+  final String? detail;
+
+  String get message =>
+      detail ??
+      'a stored workspace binding references a profile that no longer exists';
+
+  /// Machine-readable code the host branches on.
+  String get errorCode => 'binding_broken';
+
+  @override
+  String toString() => 'InjectionBindingBrokenException: $message';
+}
+
 List<String> _stringList(Map<String, dynamic> json, String field) {
   final raw = json[field];
   if (raw == null) return const <String>[];

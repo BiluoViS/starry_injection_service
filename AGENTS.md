@@ -84,6 +84,44 @@ Flutter app 不另写一份,而是 import 同一个类
 属于前一句(请求畸形),是**必要的 fail-closed 校验**:静默接受会让宿主以为
 已关掉、实际仍在注入。静态分析看不出它有调用方,**不要当死代码删**。
 
+### R1:坏 stored binding 是独立结局,不得回退 default
+
+`resolveWorkspace` 新增第七个结局 `bindingBroken`。一个 stored workspace 行
+**匹配了请求路径、但其 `profileId` 指向的 profile 已被删除**,旧实现回成
+`noBinding`(200 空计划),且 detail 从不上线,于是"配置过又坏了"与"从没配置"
+无法区分。现在:
+
+- 该结局映射为 **HTTP 409 `error: binding_broken`**(同 `library_unavailable`
+  一族),body 只带 `profileId`(短 id,**绝不**带匹配到的绝对路径)。
+- **不回退 default/其他 profile**:这是失败安全的核心。在此注入默认卡,等于把
+  默认人设塞进用户明确绑定到别处的工作区,看起来像成功。
+- 对未改动的客户端严格向后兼容:DSH 客户端 `classify(status)` 把任意 4xx 归为
+  `bad-request` 并 warn 后 fail-open 不注入;它也只读已知 `outcome` 值,而我们
+  **没有**往 200 body 加新 `outcome` 枚举(那条会被客户端当未知丢弃)。诊断信号
+  因此走非 200 状态码,而不是新 wire 字段。
+
+同一结局覆盖**两类**坏 stored binding,wire 都是 409 `binding_broken`:
+
+1. **dangling profile**:行的 key 能归一化、匹配了请求,但 `profileId` 指向已删除
+   profile(上文)。
+2. **unreadable path**:行的 `normalizedPath` 在有效平台风味下**无法归一化**。旧
+   实现直接 `continue` 静默跳过,于是该行若是本工作区的专属绑定,会让更浅的父级
+   绑定或 default 获胜——注入错角色。现在 `recoverSuspectedBindingPath` 用两条
+   线索尽力推断该行归属(另一平台风味重读 `normalizedPath`,以及行的
+   `displayPath`);只要恢复出的路径确实是请求的祖先/本身、且比最佳干净匹配更
+   具体(或根本没有干净匹配),就判 `bindingBroken`,**不落到父级/default**。
+   恢复出的绝对路径**不**上线,detail 只说"this workspace 的 stored binding
+   path 读不出来"。这是 best-effort 门:一条与请求无关的坏行仍按原样跳过,不会
+   株连其他工作区(见 `a corrupt stored row does not disable the others`)。
+
+`socket onError` 旧实现只打字面量 `'socket error'`,丢弃了异常本身;现在经
+`StarryLocalInjectionServer.describeSocketError` 保留 error 的 runtimeType 与
+`OSError` 数值 code(含 `SocketException.osError`)。**message 不原样记录**:走本包
+内保守脱敏 `_sanitizeMessage`(UNC/Windows 盘符/POSIX 绝对路径替换为 `<path>`、
+压成单行、限长),未知错误只回 runtimeType——**刻意不用 `error.toString()`**,避免
+诊断行意外带上绝对路径。`_handle` 的兜底 500 日志也只追加 `error.runtimeType`,
+不记 message/path。
+
 ## 2. 跨仓契约:与 starry-dsh-plugin 成对维护
 
 客户端在 `D:\Starry-1.07\starry-dsh-plugin`(TypeScript)。**改协议必须两侧一起改。**
@@ -180,7 +218,11 @@ dart format --set-exit-if-changed .
 | 平台 | analyze | test | format |
 |---|---|---|---|
 | Linux(tmpfs,权限位生效) | 无 issue | **264 通过 + 0 skipped** | 35 文件 0 changed |
-| Windows | 无 issue | **261 通过 + 3 skipped** | 35 文件 0 changed |
+| Windows | 无 issue | **270 通过 + 3 skipped** | 35 文件 0 changed |
+
+Windows 这一行为本机实测值（Dart 3.12.2）。R1 给 workspace 解析新增了第七个结局
+`bindingBroken`（见下），它的 5 个新用例与平台无关；Linux 行仍需在 Linux 上实跑，
+本机无法替其计数。
 
 CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
 提交前自己跑。

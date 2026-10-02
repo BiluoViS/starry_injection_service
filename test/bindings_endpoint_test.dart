@@ -302,4 +302,102 @@ void main() {
       expect(json['openLibraries'], isEmpty);
     });
   });
+
+  group('ignored broken bindings on the wire', () {
+    test('a clean view reports an empty ignoredBrokenBindings block', () async {
+      final src = _StubBindingsSource(_view);
+      final srv = _server(src);
+      await srv.start();
+      addTearDown(srv.stop);
+
+      final response = await _send(srv, 'GET', bindingsPath);
+      final block =
+          response.json['ignoredBrokenBindings'] as Map<String, dynamic>;
+      expect(block['count'], 0);
+      expect(block['entries'], isEmpty);
+    });
+
+    test(
+      'a garbage row appears with reason, safeId and profileId only',
+      () async {
+        const secretPath = r'D:\Secret\Private\Stuff';
+        final brokenView = BindingsView(
+          profiles: const <BindingProfile>[
+            BindingProfile(id: 'p-good', name: 'Good', isDefault: true),
+          ],
+          workspaces: <WorkspaceBinding>[
+            const WorkspaceBinding(
+              normalizedPath: 'not-an-absolute-path',
+              profileId: 'p-ghost',
+              displayPath: secretPath,
+            ),
+            const WorkspaceBinding(
+              normalizedPath: r'd:\proj',
+              profileId: 'p-good',
+            ),
+          ],
+          openLibraries: const <String>['local'],
+        );
+        final src = _StubBindingsSource(brokenView);
+        final srv = _server(src);
+        await srv.start();
+        addTearDown(srv.stop);
+
+        final response = await _send(srv, 'GET', bindingsPath);
+        expect(response.status, 200);
+
+        final block =
+            response.json['ignoredBrokenBindings'] as Map<String, dynamic>;
+        expect(block['count'], 1);
+        final entry = (block['entries'] as List).single as Map<String, dynamic>;
+        expect(entry['reason'], 'un-normalizable-path');
+        expect(entry['profileId'], 'p-ghost');
+        expect(entry['safeId'], isA<String>());
+        // The ignoredBrokenBindings block itself carries no path, no displayPath,
+        // no stored key. (The workspaces array above retains its existing wire
+        // contract; this block must not add a second echo of the path.)
+        final blockEncoded = jsonEncode(block);
+        expect(blockEncoded, isNot(contains(secretPath)));
+        expect(blockEncoded, isNot(contains('not-an-absolute-path')));
+        expect(blockEncoded, isNot(contains('displayPath')));
+      },
+    );
+
+    test('multiple broken rows count and list separately', () async {
+      final brokenView = BindingsView(
+        profiles: const <BindingProfile>[
+          BindingProfile(id: 'p-good', name: 'Good', isDefault: true),
+        ],
+        workspaces: const <WorkspaceBinding>[
+          WorkspaceBinding(normalizedPath: ';;;', profileId: 'a'),
+          WorkspaceBinding(normalizedPath: 'relative', profileId: 'b'),
+          WorkspaceBinding(normalizedPath: '', profileId: 'c'),
+          WorkspaceBinding(normalizedPath: r'd:\proj', profileId: 'p-good'),
+        ],
+        openLibraries: <String>['local'],
+      );
+      final src = _StubBindingsSource(brokenView);
+      final srv = _server(src);
+      await srv.start();
+      addTearDown(srv.stop);
+
+      final response = await _send(srv, 'GET', bindingsPath);
+      final block =
+          response.json['ignoredBrokenBindings'] as Map<String, dynamic>;
+      expect(block['count'], 3);
+      final entries = block['entries'] as List;
+      expect(entries, hasLength(3));
+      expect(
+        entries.map((e) => (e as Map)['profileId']),
+        containsAll(['a', 'b', 'c']),
+      );
+      // Every entry has a safeId that is a short hex token.
+      for (final e in entries) {
+        expect(
+          RegExp(r'^[0-9a-f]+$').hasMatch((e as Map)['safeId'] as String),
+          isTrue,
+        );
+      }
+    });
+  });
 }

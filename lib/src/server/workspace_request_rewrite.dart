@@ -127,6 +127,16 @@ Future<WorkspaceRequestRewrite?> rewriteWorkspaceRequest(
         detail: result.detail ?? 'binding asset could not be decoded',
       );
 
+    case WorkspaceResolution.bindingBroken:
+      // Not an empty request and not the default profile: the row matched this
+      // workspace but points at a profile that is gone. Throwing keeps it out of
+      // the noBinding path (which would answer 200 and look unconfigured) and
+      // never lets resolution fall through to the default card.
+      throw InjectionBindingBrokenException(
+        profileId: result.profileId,
+        detail: result.detail,
+      );
+
     case WorkspaceResolution.noBinding:
       // Not an error. The response carries `outcome: noBinding`, which is what
       // distinguishes "never configured" from "configured and matched nothing

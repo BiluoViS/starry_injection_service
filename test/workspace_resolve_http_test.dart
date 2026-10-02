@@ -96,6 +96,138 @@ void main() {
     expect(response.statusCode, isNot(200));
   });
 
+  test('a broken stored binding is 409, never the default card', () async {
+    // Production path: handleResolve never passes an explicit `windows`, so path
+    // semantics come from auto-detection (windows:null). The stored row points
+    // at a profile that was deleted, and a default profile exists.
+    final view = BindingsView(
+      profiles: <BindingProfile>[
+        BindingProfile(
+          id: 'default',
+          name: 'Default',
+          isDefault: true,
+          assets: <BindingAsset>[
+            const BindingAsset(locator: 'local#character/c1', role: 'card'),
+          ],
+        ),
+      ],
+      workspaces: <WorkspaceBinding>[
+        const WorkspaceBinding(normalizedPath: r'd:\proj', profileId: 'ghost'),
+      ],
+      openLibraries: const <String>['local'],
+    );
+
+    final response = await _resolve(<String, dynamic>{
+      'workspacePath': r'D:\Proj',
+      'probe': 'hi',
+    }, view: view);
+
+    expect(response.statusCode, 409);
+    expect(response.body['error'], 'binding_broken');
+    expect(response.body['profileId'], 'ghost');
+    // A 200 here would silently inject the default card into a workspace the
+    // user bound elsewhere -- the wrong character, looking like success.
+    expect(response.statusCode, isNot(200));
+    expect(response.body.containsKey('card'), isFalse);
+    // Diagnostics must not carry the matched absolute path, in either casing.
+    expect(response.body.toString(), isNot(contains(r'd:\proj')));
+    expect(response.body.toString(), isNot(contains(r'D:\Proj')));
+  });
+
+  test(
+    'an unreadable stored row does not resolve to the default card (windows:null)',
+    () async {
+      // Production branch: handleResolve never passes `windows`, so this runs on
+      // auto-detection. The user's specific binding for D:\Proj has a stored key
+      // that cannot be normalized; only its display path survives. A default profile
+      // exists and would be silently substituted without the fail-safe gate.
+      final view = BindingsView(
+        profiles: <BindingProfile>[
+          BindingProfile(
+            id: 'specific',
+            name: 'Specific',
+            isDefault: false,
+            assets: <BindingAsset>[
+              const BindingAsset(locator: 'local#character/c1', role: 'card'),
+            ],
+          ),
+          BindingProfile(
+            id: 'default',
+            name: 'Default',
+            isDefault: true,
+            assets: <BindingAsset>[
+              const BindingAsset(locator: 'local#character/c1', role: 'card'),
+            ],
+          ),
+        ],
+        workspaces: <WorkspaceBinding>[
+          WorkspaceBinding(
+            normalizedPath: 'corrupt!!',
+            profileId: 'specific',
+            displayPath: r'D:\Proj',
+          ),
+        ],
+        openLibraries: const <String>['local'],
+      );
+
+      final response = await _resolve(<String, dynamic>{
+        'workspacePath': r'D:\Proj',
+        'probe': 'hi',
+      }, view: view);
+
+      expect(response.statusCode, 409);
+      expect(response.body['error'], 'binding_broken');
+      expect(response.body['profileId'], 'specific');
+      // Must be the row's own id, not the default, and never a 200 with a card.
+      expect(response.body['profileId'], isNot('default'));
+      expect(response.statusCode, isNot(200));
+      expect(response.body.containsKey('card'), isFalse);
+      // Diagnostics must not carry the recovered absolute path.
+      expect(response.body.toString(), isNot(contains(r'd:\proj')));
+      expect(response.body.toString(), isNot(contains(r'D:\Proj')));
+    },
+  );
+
+  test(
+    'an explicit Windows binding resolves under the windows:null branch',
+    () async {
+      // Without an explicit `windows` flag the request and the stored key are
+      // normalized independently by auto-detection. A lowercase stored Windows key
+      // and a cased request must still be the same binding; otherwise an explicitly
+      // bound workspace would silently fall to the default or to noBinding.
+      final view = BindingsView(
+        profiles: <BindingProfile>[
+          BindingProfile(
+            id: 'work',
+            name: 'Work',
+            isDefault: false,
+            assets: <BindingAsset>[
+              const BindingAsset(locator: 'local#character/c1', role: 'card'),
+            ],
+          ),
+          BindingProfile(
+            id: 'default',
+            name: 'Default',
+            isDefault: true,
+            assets: const <BindingAsset>[],
+          ),
+        ],
+        workspaces: <WorkspaceBinding>[
+          const WorkspaceBinding(normalizedPath: r'd:\proj', profileId: 'work'),
+        ],
+        openLibraries: const <String>['local'],
+      );
+
+      final response = await _resolve(<String, dynamic>{
+        'workspacePath': r'D:\Proj',
+        'probe': 'hi',
+      }, view: view);
+
+      expect(response.statusCode, 200);
+      expect(response.body['outcome'], 'resolved');
+    },
+  );
+
   test('a missing bound asset is 404 with its own code', () async {
     final response = await _resolve(<String, dynamic>{
       'workspacePath': r'D:\Proj',

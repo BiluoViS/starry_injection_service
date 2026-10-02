@@ -397,6 +397,73 @@ void main() {
       },
     );
   });
+
+  group('socket error diagnostics', () {
+    test('an OSError keeps its type and numeric code, message sanitized', () {
+      const os = OSError(
+        'An operation was attempted on a non-socket object',
+        10038,
+      );
+
+      expect(
+        StarryLocalInjectionServer.describeSocketError(os),
+        'OSError code=10038 '
+        'message=An operation was attempted on a non-socket object',
+      );
+    });
+
+    test('a SocketException surfaces its wrapped osError code', () {
+      const os = OSError('Connection reset by peer', 10054);
+      const wrapped = SocketException('read failed', osError: os);
+
+      final line = StarryLocalInjectionServer.describeSocketError(wrapped);
+
+      // The old behaviour collapsed this to the bare string 'socket error',
+      // which is exactly the signal that vanished. Type and code are kept; the
+      // generic (path-free) message survives sanitization.
+      expect(line, contains('SocketException'));
+      expect(line, contains('code=10054'));
+      expect(line, contains('Connection reset by peer'));
+      expect(line, isNot('socket error'));
+    });
+
+    test('an absolute path in an OSError message is redacted, code kept', () {
+      const os = OSError('read failed at C:\\secret\\x code 5', 5);
+
+      final line = StarryLocalInjectionServer.describeSocketError(os);
+
+      // Numeric code and type survive; the path -- and anything inside it, like
+      // the username -- must not appear on the diagnostics line.
+      expect(line, contains('OSError'));
+      expect(line, contains('code=5'));
+      expect(line, contains('<path>'));
+      expect(line, isNot(contains(r'C:\secret')));
+      expect(line, isNot(contains('secret')));
+    });
+
+    test('a multiline message is collapsed to a single line', () {
+      const os = OSError('first line\nsecond line', 2);
+
+      final line = StarryLocalInjectionServer.describeSocketError(os);
+
+      expect(line, contains('code=2'));
+      expect(line, isNot(contains('\n')));
+    });
+
+    test(
+      'an unknown error keeps its runtime type and never carries a path',
+      () {
+        final line = StarryLocalInjectionServer.describeSocketError(
+          StateError('something at C:\\Users\\allen\\secret went wrong'),
+        );
+
+        // Fallback is the type, never the message: a diagnostics line must not
+        // grow an absolute filesystem path by accident.
+        expect(line, 'StateError');
+        expect(line, isNot(contains(r'C:\')));
+      },
+    );
+  });
 }
 
 const Duration _connectTimeout = Duration(seconds: 2);

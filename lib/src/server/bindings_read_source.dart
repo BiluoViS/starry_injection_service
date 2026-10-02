@@ -168,3 +168,76 @@ class EmptyBindingsReadSource implements BindingsReadSource {
   @override
   Future<BindingsView> read() async => BindingsView.empty;
 }
+
+/// One stored workspace row the service is silently skipping.
+///
+/// A row lands here when its `normalizedPath` will not reduce to a path key on
+/// the effective platform. Such a row is NOT a failure that blocks resolution:
+/// a clean binding for the request still wins, and a broken row that recovers
+/// to the request path surfaces as 409 `binding_broken` instead (see
+/// `resolveWorkspace`). What this type adds is visibility of the rows that do
+/// NEITHER -- rows whose key is garbage and whose recovery signals do not point
+/// at the request -- which were previously dropped without any trace, so a
+/// corrupt key for an unrelated workspace looked identical to no row at all.
+///
+/// The wire form deliberately carries no path. Only a one-way [safeId] (so a
+/// user can tell the same row apart across polls), a machine-readable [reason],
+/// and the stored [profileId] when one exists. Never the normalized path, the
+/// display path, or any row text.
+class IgnoredBrokenBinding {
+  const IgnoredBrokenBinding({
+    required this.reason,
+    required this.safeId,
+    this.profileId,
+  });
+
+  /// Why the row could not be used.
+  ///
+  /// Currently `un-normalizable-path`: the stored key does not reduce to an
+  /// absolute, platform-consistent path. Machine-readable so a host can branch
+  /// on it; free-text reasons are added here rather than invented on the wire.
+  final String reason;
+
+  /// A short, one-way identifier derived from the row's stored fields.
+  ///
+  /// Never the path itself: it is a hash prefix, so it cannot be reversed into
+  /// a filesystem location. Stable across polls, so a diagnostics row can say
+  /// "the same broken binding as last time" without echoing where on disk the
+  /// workspace lives.
+  final String safeId;
+
+  /// The profile the row pointed at, when it had one.
+  ///
+  /// Already a short identifier in the stored view; carried so a user can tell
+  /// a broken row pointing at a deleted profile from one pointing at a live
+  /// one. Never a path.
+  final String? profileId;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'reason': reason,
+    'safeId': safeId,
+    if (profileId != null) 'profileId': profileId,
+  };
+}
+
+/// A count-plus-entries summary of stored rows the service is silently skipping.
+///
+/// Served on `GET /v1/bindings` as an additive, optional field. Old clients
+/// ignore unknown JSON keys, so adding it does not break an existing host: it
+/// only gives a host that opts in a structured way to say "you have N bindings
+/// we are ignoring because their stored path is unreadable on this platform".
+class IgnoredBrokenBindingsSummary {
+  const IgnoredBrokenBindingsSummary({
+    this.entries = const <IgnoredBrokenBinding>[],
+  });
+
+  final List<IgnoredBrokenBinding> entries;
+
+  /// How many broken rows are being ignored.
+  int get count => entries.length;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'count': count,
+    'entries': entries.map((entry) => entry.toJson()).toList(growable: false),
+  };
+}
