@@ -357,7 +357,10 @@ class FileInjectionAssetSource implements InjectionAssetSource {
       // Carries the runtime-policy sub-maps (`budgetPolicy`, `targetingPolicy`,
       // ...) that `WorldInfoRuntimePolicy.fromEntryExtensions` reads. Losing
       // this map would silently discard every imported policy.
-      extensions: model.extensions,
+      extensions: <String, dynamic>{
+        ...model.extensions,
+        if (model.outletName.isNotEmpty) 'outletName': model.outletName,
+      },
       createdAt: draft.createdAt,
       updatedAt: draft.modifiedAt,
     );
