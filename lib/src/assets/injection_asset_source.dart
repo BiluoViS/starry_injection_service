@@ -97,3 +97,10 @@ abstract class InjectionAssetSource {
     required List<String> worldbookIds,
   });
 }
+
+/// A library-backed source must retain the complete addresses selected by the
+/// bindings authority. Bare IDs remain the explicit-request/file-source API.
+abstract interface class LocatorInjectionAssetSource
+    implements InjectionAssetSource {
+  Future<InjectionBinding> loadLocators(List<String> locators);
+}

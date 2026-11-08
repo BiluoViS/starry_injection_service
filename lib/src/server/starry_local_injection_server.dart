@@ -89,7 +89,12 @@ Future<InjectionHttpResponse> handleResolve(
       return InjectionHttpResponse(200, ResolveInjectionsResult.empty.toJson());
     }
     final effective = rewrite?.request ?? request;
-    final result = await resolver.resolve(effective);
+    final result = await resolver.resolve(
+      effective,
+      assetLocators: rewrite?.resolution.assets
+          .map((asset) => asset.locator)
+          .toList(growable: false),
+    );
     return InjectionHttpResponse(200, result.toJson());
   } on InjectionProtocolException catch (error) {
     // Reachable from binding resolution, not just from parsing: an unusable

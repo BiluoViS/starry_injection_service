@@ -42,16 +42,21 @@ class InjectionResolver {
   final void Function(String message)? _log;
 
   Future<ResolveInjectionsResult> resolve(
-    ResolveInjectionsRequest request,
-  ) async {
+    ResolveInjectionsRequest request, {
+    List<String>? assetLocators,
+  }) async {
     // Nothing bound: answer immediately without touching storage, so a session
     // with no card and no books costs nothing.
     if (request.isEmptyBinding) return ResolveInjectionsResult.empty;
 
-    final binding = await _assetSource.load(
-      characterCardId: request.characterCardId,
-      worldbookIds: request.worldbookIds,
-    );
+    final source = _assetSource;
+    final binding =
+        assetLocators != null && source is LocatorInjectionAssetSource
+        ? await source.loadLocators(assetLocators)
+        : await source.load(
+            characterCardId: request.characterCardId,
+            worldbookIds: request.worldbookIds,
+          );
 
     final card = binding.card == null
         ? null
@@ -346,7 +351,15 @@ class InjectionResolver {
     final flattened = <_FlatEntry>[];
     var index = 0;
     for (final book in books) {
+      final identities = <String>{};
       for (final entry in book.book.entries) {
+        if (entry.entryUid.trim().isEmpty || !identities.add(entry.entryUid)) {
+          throw InjectionAssetNotFoundException(
+            kind: 'worldbook',
+            id: book.id,
+            failure: InjectionAssetFailure.undecodable,
+          );
+        }
         flattened.add(
           _FlatEntry(
             bookId: book.id,

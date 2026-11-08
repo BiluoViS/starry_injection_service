@@ -62,6 +62,33 @@ void main() {
       );
     });
 
+    test(
+      'blank or duplicate entry identities report an undecodable book',
+      () async {
+        for (final entries in [
+          [testEntry(uid: '', constant: true)],
+          [
+            testEntry(uid: 'same', constant: true),
+            testEntry(uid: 'same', constant: true),
+          ],
+        ]) {
+          final resolver = InjectionResolver(
+            assetSource: FakeAssetSource(
+              books: {
+                'book-a': testBook(id: 'book-a', now: now, entries: entries),
+              },
+            ),
+          );
+          final response = await handleResolve({
+            'worldbookIds': ['book-a'],
+          }, resolver);
+          expect(response.statusCode, 422);
+          expect(response.body['error'], 'asset_undecodable');
+          expect(response.body['entries'], isNull);
+        }
+      },
+    );
+
     test('card renders even when no entry matches', () async {
       final source = FakeAssetSource(
         cards: <String, Character>{
