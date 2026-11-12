@@ -65,11 +65,12 @@ class InjectionBinding {
   final ResolvedWorldbook? embeddedWorldbook;
 }
 
-/// One worldbook, paired with the id the host used to ask for it.
+/// One worldbook, paired with its host-facing identity.
 ///
-/// The requested id is kept separate from `book.id` because a file-backed book's
-/// id is minted fresh on every parse; only the host-facing id is stable enough to
-/// appear in responses and in `alreadyInjected` tokens.
+/// Locator sources retain the full library-qualified locator. Explicit/file
+/// sources retain the requested ID, since a file-backed book's canonical ID is
+/// minted on every parse. This identity is returned as `book` and echoed by the
+/// host in `alreadyInjected` tokens.
 class ResolvedWorldbook {
   const ResolvedWorldbook({required this.id, required this.book});
 

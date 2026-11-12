@@ -116,6 +116,121 @@ void main() {
   });
 
   group('matching delegation', () {
+    for (final constant in [false, true]) {
+      test('equal stored entry IDs in different books remain independent: '
+          'constant=$constant', () async {
+        final resolver = InjectionResolver(
+          assetSource: FakeAssetSource(
+            books: {
+              for (final id in ['book-a', 'book-b'])
+                id: testBook(
+                  id: id,
+                  now: now,
+                  entries: [
+                    testEntry(
+                      uid: 'same',
+                      bookId: 'same-stored-book',
+                      keys: ['alpha'],
+                      content: id,
+                      constant: constant,
+                    ),
+                  ],
+                ),
+            },
+          ),
+        );
+        final result = await resolver.resolve(
+          request(books: ['book-a', 'book-b'], probe: 'alpha'),
+        );
+        expect(result.entries.map((entry) => entry.content), [
+          'book-a',
+          'book-b',
+        ]);
+        expect(result.entries.map((entry) => entry.book), ['book-a', 'book-b']);
+        final next = await resolver.resolve(
+          request(
+            books: ['book-a', 'book-b'],
+            probe: 'alpha',
+            alreadyInjected: {'book-a:same'},
+          ),
+        );
+        expect(next.entries.single.content, 'book-b');
+      });
+    }
+
+    test(
+      'runtime IDs preserve recall tie-break for distinct stored IDs',
+      () async {
+        final resolver = InjectionResolver(
+          assetSource: FakeAssetSource(
+            books: {
+              'first': testBook(
+                id: 'first',
+                now: now,
+                entries: [
+                  testEntry(uid: 'z', keys: ['米雪儿的父亲'], content: '父亲失踪'),
+                ],
+              ),
+              'second': testBook(
+                id: 'second',
+                now: now,
+                entries: [
+                  testEntry(uid: 'a', keys: ['米雪儿的父亲'], content: '父亲失踪'),
+                ],
+              ),
+            },
+          ),
+        );
+        final result = await resolver.resolve(
+          const ResolveInjectionsRequest(
+            characterCardId: '',
+            worldbookIds: ['first', 'second'],
+            probe: '你父亲怎么了',
+            recall: ResolveInjectionsRecall(minScore: 0.01, maxCandidates: 1),
+          ),
+        );
+        expect(result.entries.single.uid, 'a');
+        expect(result.entries.single.book, 'second');
+      },
+    );
+
+    test('runtime occurrence identity preserves canonical fields', () {
+      final canonical = testEntry(
+        uid: 'same',
+        keys: ['alpha'],
+        secondaryKeys: ['beta'],
+        selective: true,
+        selectiveLogic: 3,
+        insertionOrder: 19,
+        extensions: {
+          'targetingPolicy': {
+            'scanSources': ['scenario'],
+          },
+          'budgetPolicy': {'ignoreLimit': true},
+        },
+      );
+      final before = canonical.toJson();
+      final normal = WorldInfoEntry.fromCanonicalEntry(canonical);
+      final occurrence = WorldInfoEntry.fromCanonicalEntry(
+        canonical,
+        runtimeId: 'runtime-identity',
+      );
+      expect(occurrence.id, 'runtime-identity');
+      expect(normal.id, canonical.id);
+      expect(occurrence.worldbookId, normal.worldbookId);
+      expect(occurrence.content, normal.content);
+      expect(occurrence.keys, normal.keys);
+      expect(occurrence.secondaryKeys, normal.secondaryKeys);
+      expect(occurrence.selectiveLogic, normal.selectiveLogic);
+      expect(occurrence.insertionOrder, normal.insertionOrder);
+      expect(
+        occurrence.runtimePolicy.targeting.scanSources,
+        normal.runtimePolicy.targeting.scanSources,
+      );
+      expect(occurrence.ignoreBudget, normal.ignoreBudget);
+      expect(canonical.toJson(), before);
+    });
+
     test('constant entries inject with no matched key', () async {
       final resolver = InjectionResolver(
         assetSource: FakeAssetSource(

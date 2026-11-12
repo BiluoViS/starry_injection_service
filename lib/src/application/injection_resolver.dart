@@ -360,13 +360,17 @@ class InjectionResolver {
             failure: InjectionAssetFailure.undecodable,
           );
         }
+        final unitId = 'wi:${book.id}:${entry.entryUid}:$index';
         flattened.add(
           _FlatEntry(
             bookId: book.id,
             uid: entry.entryUid,
-            unitId: 'wi:${book.id}:${entry.entryUid}:$index',
+            unitId: unitId,
             sourceOrder: index,
-            compiled: WorldInfoEntry.fromCanonicalEntry(entry),
+            compiled: WorldInfoEntry.fromCanonicalEntry(
+              entry,
+              runtimeId: '${entry.id}\u0000$unitId',
+            ),
           ),
         );
         index++;
