@@ -949,6 +949,117 @@ void main() {
   });
 
   group('budget', () {
+    test('literal text and raw-text cost survive flat planning', () async {
+      const text = '  {{char}} / {{setvar::x::1}} / 中文  \n';
+      final cost = (text.trim().length / 4).ceil() + 4;
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: {
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: 'literal',
+                  constant: true,
+                  content: text,
+                  comment: 'A very long title that must not count toward cost',
+                  position: 'outlet',
+                  extensions: const {
+                    'activationPolicy': {
+                      'generationTriggers': ['quiet'],
+                    },
+                    'outputPolicy': {'outlet': 'no-host-anchor'},
+                  },
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+      for (final allowance in [cost - 1, cost]) {
+        final result = await resolver.resolve(
+          request(
+            budget: ResolveInjectionsBudget(
+              contextWindow: allowance,
+              currentEstimate: 0,
+              injectRatio: 1,
+            ),
+          ),
+        );
+        if (allowance < cost) {
+          expect(result.entries, isEmpty);
+        } else {
+          expect(result.entries.single.content, text);
+        }
+      }
+    });
+
+    test('equal entry UIDs in different books retain both sources', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: {
+            for (final id in ['book-a', 'book-b'])
+              id: testBook(
+                id: id,
+                now: now,
+                entries: [testEntry(uid: 'same', constant: true, content: id)],
+              ),
+          },
+        ),
+      );
+      final result = await resolver.resolve(
+        request(books: ['book-a', 'book-b']),
+      );
+      expect(result.entries.map((e) => [e.book, e.uid, e.content]), [
+        ['book-a', 'same', 'book-a'],
+        ['book-b', 'same', 'book-b'],
+      ]);
+      final deduped = await resolver.resolve(
+        request(
+          books: ['book-a', 'book-b'],
+          alreadyInjected: {injectionToken('book-a', 'same')},
+        ),
+      );
+      expect(deduped.entries.single.book, 'book-b');
+    });
+
+    test(
+      'mandatory allocation tier is a priority in an external sublimit',
+      () async {
+        final resolver = InjectionResolver(
+          assetSource: FakeAssetSource(
+            books: {
+              'book-a': testBook(
+                id: 'book-a',
+                now: now,
+                entries: [
+                  testEntry(
+                    uid: 'priority',
+                    constant: true,
+                    content: 'A' * 400,
+                    extensions: const {
+                      'budgetPolicy': {'tier': 'mandatory'},
+                    },
+                  ),
+                ],
+              ),
+            },
+          ),
+        );
+        final result = await resolver.resolve(
+          request(
+            budget: const ResolveInjectionsBudget(
+              contextWindow: 1,
+              currentEstimate: 0,
+              injectRatio: 1,
+            ),
+          ),
+        );
+        expect(result.entries, isEmpty);
+      },
+    );
+
     Worldbook bigBook() {
       return testBook(
         id: 'book-a',

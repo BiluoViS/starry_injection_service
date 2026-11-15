@@ -89,7 +89,7 @@ class InjectionResolver {
       return ResolveInjectionsResult(card: card);
     }
 
-    final admitted = _admit(matches, flattened, request.budget);
+    final admitted = _admit(matches, flattened, request);
     _logDecisions(matches);
 
     // Dedupe last, after ordering and admission, so the host's already-injected
@@ -99,7 +99,7 @@ class InjectionResolver {
     // "appended again every turn".
     final entries = <ResolvedEntry>[];
     for (final unit in _inInjectionOrder(admitted.units, flattened)) {
-      final source = flattened.firstWhere((item) => item.unitId == unit.id);
+      final source = flattened.firstWhere((item) => item.unitId == unit.unitId);
       final token = injectionToken(source.bookId, source.uid);
       if (request.alreadyInjected.contains(token)) continue;
       entries.add(
@@ -107,7 +107,7 @@ class InjectionResolver {
           book: source.bookId,
           uid: source.uid,
           key: source.matchedKey,
-          content: unit.contentTemplate,
+          content: unit.expandedText,
           insertionOrder: source.compiled.insertionOrder,
         ),
       );
@@ -126,8 +126,8 @@ class InjectionResolver {
   /// core still owns *priority* — and feeding it units in flatten order is what
   /// makes its `sourceOrder` tie-break mean "position in the host's book list"
   /// instead of "whichever keyword the user happened to type first".
-  List<ResolvedExecutionUnit> _inInjectionOrder(
-    List<ResolvedExecutionUnit> units,
+  List<CompiledPromptUnit> _inInjectionOrder(
+    List<CompiledPromptUnit> units,
     List<_FlatEntry> flattened,
   ) {
     final sourceOrderById = <String, int>{
@@ -136,7 +136,9 @@ class InjectionResolver {
     return units.toList()..sort((a, b) {
       final byOrder = a.injectionOrder.compareTo(b.injectionOrder);
       if (byOrder != 0) return byOrder;
-      return (sourceOrderById[a.id] ?? 0).compareTo(sourceOrderById[b.id] ?? 0);
+      return (sourceOrderById[a.unitId] ?? 0).compareTo(
+        sourceOrderById[b.unitId] ?? 0,
+      );
     });
   }
 
@@ -198,6 +200,7 @@ class InjectionResolver {
       (entry) => entry.runtimePolicy.targeting.scanSources.isNotEmpty,
     );
 
+    String matchKey(WorldInfoEntry entry) => '${entry.worldbookId}:${entry.id}';
     final merged = <String, WorldInfoMatch>{};
     void collect(
       WorldInfoMatchContext context,
@@ -212,7 +215,7 @@ class InjectionResolver {
         recall: recall,
       )) {
         if (!keep(match.entry)) continue;
-        merged.putIfAbsent(match.entry.id, () => match);
+        merged.putIfAbsent(matchKey(match.entry), () => match);
       }
     }
 
@@ -232,7 +235,8 @@ class InjectionResolver {
     // canonical source order, so this restores it without inventing a comparator.
     return <WorldInfoMatch>[
       for (final item in flattened)
-        if (merged[item.compiled.id] != null) merged[item.compiled.id]!,
+        if (merged[matchKey(item.compiled)] != null)
+          merged[matchKey(item.compiled)]!,
     ];
   }
 
@@ -364,9 +368,12 @@ class InjectionResolver {
           _FlatEntry(
             bookId: book.id,
             uid: entry.entryUid,
-            unitId: 'wi:${book.id}:${entry.entryUid}:$index',
             sourceOrder: index,
-            compiled: WorldInfoEntry.fromCanonicalEntry(entry),
+            compiled: WorldInfoEntry.fromCanonicalEntry(
+              entry,
+              sourceEntryId: promptDigest([book.id, entry.entryUid]),
+              sourceWorldbookId: book.id,
+            ),
           ),
         );
         index++;
@@ -375,89 +382,112 @@ class InjectionResolver {
     return flattened;
   }
 
-  /// Runs ordering + budget admission through the core.
-  ///
-  /// The admission service consumes a `PromptExecutionPlan`, so the entries are
-  /// wrapped in a minimal plan whose only units are world-info units. Reusing it
-  /// (rather than sorting here) keeps one implementation of the five-key
-  /// precedence and of the token estimator.
+  /// Uses the same planner, frozen candidates and admission as model hosts.
+  /// This endpoint's allowance is a worldbook sublimit: ignoreBudget content
+  /// remains subject to the caller's final model budget, outside this endpoint.
   _AdmissionOutcome _admit(
     List<WorldInfoMatch> matches,
     List<_FlatEntry> flattened,
-    ResolveInjectionsBudget? budget,
+    ResolveInjectionsRequest request,
   ) {
-    final units = <ResolvedExecutionUnit>[];
+    final entries = <WorldInfoEntry>[];
     for (final match in matches) {
       final source = flattened.firstWhere(
-        (item) => item.compiled.id == match.entry.id,
+        (item) =>
+            item.compiled.id == match.entry.id &&
+            item.bookId == match.entry.worldbookId,
       );
       source.matchedKey = match.matchedKey;
-      units.add(
-        ResolvedExecutionUnit(
-          id: source.unitId,
-          sourceKind: ExecutionSourceKind.worldInfoEntry,
-          sourceRef: 'worldbook:${source.bookId}:${source.uid}',
-          enabled: true,
-          contentTemplate: match.entry.content,
-          role: 'system',
-          insertionMode: ExecutionInsertionMode.beforeHistory,
-          injectionOrder: match.entry.insertionOrder,
-          sourceOrder: source.sourceOrder,
-          ignoreBudget: match.entry.ignoreBudget,
-          budgetTier: _tierOf(match.entry),
+      entries.add(match.entry);
+    }
+
+    final available = request.budget?.availableTokens;
+    final policy = WorldInfoBudgetPlan(
+      enabled: available != null,
+      percent: 1,
+      capTokens: available,
+    );
+    final plan = const PromptExecutionPlanner().buildDomainPlan(
+      DomainPromptPlanningInput(
+        worldInfoEntries: entries,
+        worldInfoPlanningMode: WorldInfoPlanningMode.flatInjections,
+        worldInfoBudgetPlan: policy,
+      ),
+    );
+    final snapshots = <PromptSourceSnapshot>[];
+    for (final bookId in entries.map((e) => e.worldbookId).toSet()) {
+      final contentHash = promptDigest([
+        for (final e in entries.where((e) => e.worldbookId == bookId))
+          [
+            e.id,
+            e.content,
+            e.insertionOrder,
+            e.ignoreBudget,
+            e.runtimePolicy.budget.tier,
+          ],
+      ]);
+      snapshots.add(
+        PromptSourceSnapshot(
+          key: bookId,
+          locator: 'injection:$bookId',
+          resourceId: bookId,
+          revision: contentHash,
+          contentHash: contentHash,
         ),
       );
     }
-
-    final available = budget?.availableTokens;
-    final plan = PromptExecutionPlan(
-      shellSequence: units,
-      historySplicePoints: const <HistorySplicePoint>[],
-      disabledUnits: const <ResolvedExecutionUnit>[],
-      budgetPlan: MessageBudgetPlan(
-        availableInputTokens: available ?? _unlimitedTokens,
+    final candidates = const DomainPromptCompiler().prepareCandidates(
+      compilationId: promptDigest(snapshots.map((s) => s.toJson()).toList()),
+      executionPlan: plan,
+      sourceSnapshots: snapshots,
+      unitSnapshotKeys: {
+        for (final unit in plan.shellSequence)
+          if (unit.sourceKind == ExecutionSourceKind.worldInfoEntry)
+            unit.id: unit.sourceRef,
+      },
+      inputSnapshot: PromptInputSnapshot(
+        canonicalInputDigest: promptDigest(request.probe),
+        scanHistoryDigest: promptDigest(request.probe),
+        variablesDigest: promptDigest({}),
+        environmentDigest: promptDigest('literal-injection-v1'),
       ),
-      // `percent: 1` and a matching cap make the world-info sub-budget exactly
-      // the tokens the host said were free. The core's default 25% split is a
-      // whole-prompt policy; here the host has already carved out the injection
-      // share via `injectRatio`, so re-applying a fraction would double-discount.
-      worldInfoBudgetPlan: WorldInfoBudgetPlan(
-        enabled: available != null,
-        percent: 1,
-        capTokens: available,
+      speakerRef: const PromptSpeakerRef(kind: PromptSpeakerKind.assistant),
+      transformer: PromptContentTransformer(
+        macroService: MacroService(const MacroContext()),
+        chatId: 'injection',
       ),
+      currentInput: '',
+      historyTransformDigest: promptDigest('literal-injection-v1'),
+      contentPolicy: PromptContentPolicy.literalInjectionText,
     );
-
-    final result = _admission.admitWorldInfoUnits(plan);
-    return _AdmissionOutcome(
-      units: result.plan.shellSequence
-          .where(
-            (unit) => unit.sourceKind == ExecutionSourceKind.worldInfoEntry,
-          )
-          .toList(growable: false),
+    final byId = {for (final unit in candidates.units) unit.unitId: unit};
+    final hostBudget = PromptAdmissionBudget(
+      candidateDigest: candidates.digest,
+      budgetSnapshotDigest: promptDigest({
+        'estimator': 'injection_utf16_div4_message4_v1',
+        'available_tokens': available,
+      }),
+      layoutHistoryDigest: promptDigest([]),
+      inputLimit: _unlimitedTokens,
+      worldbookAvailableTokens: _unlimitedTokens,
+      emissionCosts: {
+        for (final emission in candidates.emissions)
+          emission.emissionId:
+              (byId[emission.unitId]!.expandedText.trim().length / 4).ceil() +
+              4,
+      },
+      admittedNonWorldbookUnitIds: const [],
+      fixedContextCost: 0,
+      nonWorldbookPromptCost: 0,
+      protectedHistoryCost: 0,
     );
-  }
-
-  /// Maps the entry's canonical budget tier onto the execution tier.
-  ///
-  /// Falls back to the planner's own rule (`ignoreBudget ? high : normal`) when
-  /// the source dialect carried no explicit tier, so behavior matches the plan
-  /// path for assets without a `weight`.
-  ExecutionBudgetTier _tierOf(WorldInfoEntry entry) {
-    switch (entry.runtimePolicy.budget.tier?.toLowerCase()) {
-      case 'mandatory':
-        return ExecutionBudgetTier.mandatory;
-      case 'high':
-        return ExecutionBudgetTier.high;
-      case 'normal':
-        return ExecutionBudgetTier.normal;
-      case 'low':
-        return ExecutionBudgetTier.low;
-      default:
-        return entry.ignoreBudget
-            ? ExecutionBudgetTier.high
-            : ExecutionBudgetTier.normal;
-    }
+    final result = _admission.admitCandidates(
+      candidates,
+      hostBudget,
+      worldInfoPolicy: policy,
+      mode: WorldInfoAdmissionMode.injectionAllowance,
+    );
+    return _AdmissionOutcome(units: result.selectedUnits);
   }
 
   /// Sentinel for "the host sent no budget": large enough to admit everything
@@ -468,21 +498,20 @@ class InjectionResolver {
 class _AdmissionOutcome {
   const _AdmissionOutcome({required this.units});
 
-  final List<ResolvedExecutionUnit> units;
+  final List<CompiledPromptUnit> units;
 }
 
 class _FlatEntry {
   _FlatEntry({
     required this.bookId,
     required this.uid,
-    required this.unitId,
     required this.sourceOrder,
     required this.compiled,
   });
 
   final String bookId;
   final String uid;
-  final String unitId;
+  String get unitId => 'wi:$bookId:${compiled.id}';
 
   /// Position in the flattened book list, assigned once at flatten time.
   ///

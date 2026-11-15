@@ -16,53 +16,34 @@ Flutter app 不另写一份,而是 import 同一个类
 
 **服务层不重新实现匹配、排序或裁剪。** 当前代码遵守了这条:
 
-- matching → `WorldInfoMatcher.findMatchingEntriesWithMetadata`(`injection_resolver.dart:201-208`)
-- ordering + 预算准入 → `WorldInfoBudgetAdmissionService.admitWorldInfoUnits`(`:418`)
-- `:131` 那个 sort 发生在 admission **之后**,只决定响应的呈现顺序
-  (`:114-123` 有说明),不是优先级排序。五键优先级只存在于
-  `world_info_budget_admission.dart:172-203`。
+- matching → `WorldInfoMatcher.findMatchingEntriesWithMetadata`。
+- 统一规划 → `PromptExecutionPlanner.buildDomainPlan`。
+- 冻结正文 → `DomainPromptCompiler.prepareCandidates`。
+- 宿主计费 → `PromptAdmissionBudget`；服务消费外部注入额度，不推断模型容量。
+- ordering + 预算准入 → `WorldInfoBudgetAdmissionService.admitCandidates`。
+- `_inInjectionOrder` 在准入之后只决定响应顺序；优先级由编译包统一判断。
 
-### 已知例外:服务端跳过 `buildPlan`
+### 扁平注入宿主的明确策略
 
-`injection_resolver.dart:400-416` **手工构造 `PromptExecutionPlan`**,
-直接调 `:418` 的 admission,从不调用 compiler 的 `buildPlan` 与
-`buildFromExecutionPlan`(全仓搜这两个名字,命中 0)。
+服务使用 `WorldInfoPlanningMode.flatInjections`、
+`PromptContentPolicy.literalInjectionText` 和
+`WorldInfoAdmissionMode.injectionAllowance`，不手工构造执行计划。
+该端点返回扁平 `entries`，位置与最终模型上下文属于外部宿主：
 
-这是刻意的架构分工,但必须知道它的代价。`buildPlan`
-(`starry_prompt_compiler/lib/src/planner/prompt_execution_planner.dart:20-75`)
-**不是纯组装**,它还包含:
+- 不添加 `[comment]` / `[World Info]`，不裁去首尾空白，不执行宏或正则。
+- 保留端点成本口径 `(content.trim().length / 4).ceil() + 4`；不套用
+  Starry 模型链的 ASCII/Unicode 估算器，否则预算边界会改变。
+- 宿主已给出注入份额，子预算 `percent: 1`、`capTokens: availableTokens`，
+  不再次折扣。`ignoreBudget` 绕过这份注入额度；最终总预算仍由外部宿主检查。
+- `mandatory` 在这个外部份额中是分配优先级，可以整条拒绝；Starry 完整模型
+  链中的必选身份与知识仍执行严格预算下限，默认准入模式不得改变。
+- 端点不提供生成类型、Persona、会话禁用层或插入锚点，扁平模式不应用这些
+  由外部宿主负责的装配选项。
+- 入库格式 ID 不作为跨书唯一键：运行条目 ID 使用宿主书 ID 与条目 UID 的
+  摘要，匹配、规划、准入均保留来源；响应及去重仍使用原 `book` / `uid`。
 
-| 阶段 | 位置 | 内容 |
-|---|---|---|
-| `_filterUnits` | `:318-371` | 四道筛选门 |
-| `_applyOverrides` | `:378-526` | persona override 决策 |
-| `_buildShellSequence` | `:528-582` | 锚点序列,用 2 个比较器(`:867-909`) |
-| `_buildOutletMap` | `:584-604` | outlet 分组,用 `_compareOutletUnits`(`:911-925`) |
-| `_buildHistorySplicePoints` | `:659-678`、`:927-942` | depth 分桶与排序 |
-
-**admission 这一段没有漂移** —— 服务端填的字段与 admission 实际读取的
-8 个字段逐项对齐,`budgetTier` 与 compiler `:1270-1281` **行为等价**
-(compiler 多一个 `.trim()`,但 `tier` 上游已 trim,差异不可达)。
-
-三处刻意的不一致中,两处确实零影响:`sourceOrder` 无 `1200` 偏移(只做相对
-比较)、`percent: 1` 配 `capTokens` 返回的就是 `available`。
-
-**但 `contentTemplate` 不包 `[comment]` 前缀这一处不是零影响** ——
-它经 `world_info_budget_admission.dart:129` 进入 `_estimateTextTokens`
-(`:216-221`,算式为 `(trim().length / 4).ceil() + 4`),每条相差约
-`⌈(len(comment)+3)/4⌉` token,**在预算边界上会改变被丢弃的条目集合**。
-这不是 bug(宿主自己包 `【世界书:`,服务端返回裸内容是对的),但改动内容
-包装时不要假设它对准入无影响。
-
-**真实差异在"服务端没有 buildPlan 的那几类决策"**:`sessionDisableOverlay` /
-`characterDisableOverlay` / `generationType` 三道门、persona override、
-锚点与 depth 路由,在本包中**完全不存在**(全仓无 `PromptDisableOverlay`、
-无 `generationType`)。同一套资产经 app 完整装配路径与经注入服务,
-在这四个维度上**会给出不同结果**。
-
-这符合契约(注入服务只返回扁平 entries,位置由宿主决定,
-见 `resolve_injections.dart:1-11`),但改动这一带时必须清楚:
-你不是在一条"等价的简化路径"上工作。
+上述差异属于 `/v1/injections:resolve` 外部契约，不是 Starry 生产发送的回退路径。
+预算整条准入、字节原文、同 UID 跨书来源和去重分别由 resolver 回归测试覆盖。
 
 ### fail-open 的主体是客户端,不是服务端
 
