@@ -50,9 +50,17 @@ class InjectionResolver {
     if (request.isEmptyBinding) return ResolveInjectionsResult.empty;
 
     final source = _assetSource;
-    final binding =
-        assetLocators != null && source is LocatorInjectionAssetSource
-        ? await source.loadLocators(assetLocators)
+    final locators =
+        assetLocators ??
+        (request.assetLocators.isEmpty ? null : request.assetLocators);
+    if (request.assetLocators.isNotEmpty &&
+        source is! LocatorInjectionAssetSource) {
+      throw const InjectionProtocolException(
+        'this asset source does not support library locators',
+      );
+    }
+    final binding = locators != null && source is LocatorInjectionAssetSource
+        ? await source.loadLocators(locators)
         : await source.load(
             characterCardId: request.characterCardId,
             worldbookIds: request.worldbookIds,

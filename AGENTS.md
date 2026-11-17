@@ -225,6 +225,11 @@ CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
 
 - 端点行为是对外契约。改请求/响应字段、改默认值、改失败语义,都要在交付说明
   里写清客户端需要做什么。
+- `/v1/injections:resolve` 支持会话显式选择的 `assetLocators`，形如
+  `local#character/id` 或 `account:hash#worldbook/id`。此形态与工作区和裸 ID
+  互斥，最多一张角色卡；只交给 `LocatorInjectionAssetSource` 按指定库读取。
+  宿主会话保留用户选择，Gateway 继续负责资源解析、匹配和预算。关闭的库不得
+  回退当前库或默认角色。
 - 不写墓碑注释,不为假想未来预埋兼容层。旧端点 `/v1/rewrite`、`/v1/plan`
   已移除并有 404 回归测试钉住(`test/http_contract_test.dart:125-126`),
   **不要恢复**。当前端点恰三条:`POST /v1/injections:resolve`、

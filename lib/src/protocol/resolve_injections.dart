@@ -105,7 +105,7 @@ class ResolveInjectionsRecall {
 
 /// A resolve request, already validated into typed form.
 ///
-/// Two ways to say what to inject, and a request may use only one:
+/// Three mutually exclusive ways to select injection resources:
 ///
 ///  * **workspace form** (`workspacePath`, optionally `workspaceId`) -- the host
 ///    says only where it is, and the planner resolves the binding. This is the
@@ -113,6 +113,8 @@ class ResolveInjectionsRecall {
 ///  * **explicit form** (`characterCardId`, `worldbookIds`) -- the caller names
 ///    resources directly. Kept for the dev CLI and for tests, which need to
 ///    resolve a specific card without configuring a binding first.
+///  * **locator form** (`assetLocators`) -- an explicit conversation selection
+///    retains the exact library addresses, without changing workspace defaults.
 ///
 /// Supplying both is rejected rather than resolved by precedence. A precedence
 /// rule here would be a second binding authority, which is exactly the shape
@@ -131,6 +133,7 @@ class ResolveInjectionsRequest {
     this.alreadyInjected = const <String>{},
     this.budget,
     this.recall,
+    this.assetLocators = const <String>[],
   });
 
   factory ResolveInjectionsRequest.fromJson(Map<String, dynamic> json) {
@@ -147,6 +150,23 @@ class ResolveInjectionsRequest {
         workspacePath != null && workspacePath.trim().isNotEmpty;
     final cardId = _optionalString(json, 'characterCardId') ?? '';
     final bookIds = _stringList(json, 'worldbookIds');
+    final locators = _stringList(json, 'assetLocators');
+    if (locators.isNotEmpty &&
+        (hasWorkspace || cardId.trim().isNotEmpty || bookIds.isNotEmpty)) {
+      throw const InjectionProtocolException(
+        'assetLocators cannot be combined with workspace or bare resource IDs',
+      );
+    }
+    for (final locator in locators) {
+      if (!RegExp(
+        r'^(local|account:[^#/:\s]+)#(character|worldbook)/[^#/\s]+$',
+      ).hasMatch(locator)) {
+        throw const InjectionProtocolException('invalid asset locator');
+      }
+    }
+    if (locators.where((value) => value.contains('#character/')).length > 1) {
+      throw const InjectionProtocolException('only one character is allowed');
+    }
 
     // Rejected, not merged. See the class doc: a precedence rule would make
     // this a second binding authority.
@@ -173,6 +193,7 @@ class ResolveInjectionsRequest {
     return ResolveInjectionsRequest(
       characterCardId: cardId,
       worldbookIds: bookIds,
+      assetLocators: locators,
       probe: _optionalString(json, 'probe') ?? '',
       workspacePath: workspacePath,
       workspaceId: workspaceId,
@@ -197,6 +218,9 @@ class ResolveInjectionsRequest {
   /// Worldbooks to consider, **in host-supplied order** -- that order is part of
   /// the contract because it decides the deterministic flatten order.
   final List<String> worldbookIds;
+
+  /// Complete library addresses selected explicitly for one conversation.
+  final List<String> assetLocators;
 
   /// The new user text for this step. Keyword scanning runs against this.
   final String probe;
@@ -243,7 +267,8 @@ class ResolveInjectionsRequest {
   bool get isEmptyBinding =>
       !isWorkspaceForm &&
       characterCardId.trim().isEmpty &&
-      worldbookIds.isEmpty;
+      worldbookIds.isEmpty &&
+      assetLocators.isEmpty;
 }
 
 /// The rendered card to place in the host's system prompt.
