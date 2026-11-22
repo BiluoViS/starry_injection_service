@@ -39,10 +39,9 @@ enum InjectionHealthStatus {
 
   /// Running, but nothing is bound to serve from: resolve would fail.
   ///
-  /// After the device library became permanent this is no longer the resting
-  /// state of a signed-out app -- it means startup has not opened a library
-  /// yet, which is a transient window rather than a state the user can fix by
-  /// logging in.
+  /// Reports the transient startup window before a library is opened.
+  /// The wire token `not-signed-in` is part of the client health contract;
+  /// signing in is not required to serve an opened device library.
   notSignedIn('not-signed-in');
 
   const InjectionHealthStatus(this.wireName);
