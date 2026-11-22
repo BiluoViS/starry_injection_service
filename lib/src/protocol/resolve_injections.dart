@@ -301,6 +301,8 @@ class ResolvedEntry {
     this.key,
   });
 
+  /// Opaque host-facing book identity: a full locator for library sources,
+  /// the requested ID for explicit/file sources, or `card:embedded`.
   final String book;
 
   /// Free-form entry identity, always a String — numeric-looking (`"5"`) or
