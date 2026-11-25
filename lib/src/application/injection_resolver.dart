@@ -217,7 +217,7 @@ class InjectionResolver {
       for (final match in _matcher.findMatchingEntriesWithMetadata(
         entries: entries,
         context: context,
-        characterId: request.characterCardId,
+        characterId: card?.id ?? request.characterCardId,
         characterTags: tags,
         maxRecursionDepth: maxRecursionDepth,
         recall: recall,
