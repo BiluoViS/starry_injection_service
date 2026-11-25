@@ -5,12 +5,10 @@ Starry 的本地注入服务:`/v1/injections:resolve` 端点的**唯一实现**�
 (`starry_character_card_codec`),然后把选择、排序、预算准入委托给提示词核心
 (`starry_prompt_compiler`)。
 
-Flutter app 不另写一份,而是 import 同一个类
-(`starry/lib/features/starry/data/services/injection_service_host.dart:69`),
-只换 assetSource / healthSource / bindingsSource。这不是装饰性要求:
-`injection_resolver.dart:10-13` 记录了曾经存在的第二份 Node mock 实现,
-它的 matcher 是朴素子串匹配,`matchWholeWords` / `caseSensitive` /
-`selectiveLogic` 全部失效,而 fail-open 把这个分歧藏了很久。
+Flutter app 通过 `injection_service_host.dart` 使用同一个服务类，
+只换 assetSource / healthSource / bindingsSource。
+不得在宿主重新实现 matcher；`matchWholeWords`、`caseSensitive`、
+`selectiveLogic` 的语义由提示词编译包负责。
 
 ## 1. 架构边界
 
@@ -65,12 +63,11 @@ Flutter app 不另写一份,而是 import 同一个类
 属于前一句(请求畸形),是**必要的 fail-closed 校验**:静默接受会让宿主以为
 已关掉、实际仍在注入。静态分析看不出它有调用方,**不要当死代码删**。
 
-### R1:坏 stored binding 是独立结局,不得回退 default
+### 损坏的 stored binding 不得回退 default
 
-`resolveWorkspace` 新增第七个结局 `bindingBroken`。一个 stored workspace 行
-**匹配了请求路径、但其 `profileId` 指向的 profile 已被删除**,旧实现回成
-`noBinding`(200 空计划),且 detail 从不上线,于是"配置过又坏了"与"从没配置"
-无法区分。现在:
+`resolveWorkspace` 使用 `bindingBroken` 表示匹配到工作区、
+但 profile 不存在或路径不可读的 stored binding。
+该结局与没有配置绑定的 `noBinding` 分开：
 
 - 该结局映射为 **HTTP 409 `error: binding_broken`**(同 `library_unavailable`
   一族),body 只带 `profileId`(短 id,**绝不**带匹配到的绝对路径)。
@@ -85,9 +82,8 @@ Flutter app 不另写一份,而是 import 同一个类
 
 1. **dangling profile**:行的 key 能归一化、匹配了请求,但 `profileId` 指向已删除
    profile(上文)。
-2. **unreadable path**:行的 `normalizedPath` 在有效平台风味下**无法归一化**。旧
-   实现直接 `continue` 静默跳过,于是该行若是本工作区的专属绑定,会让更浅的父级
-   绑定或 default 获胜——注入错角色。现在 `recoverSuspectedBindingPath` 用两条
+2. **unreadable path**:行的 `normalizedPath` 在有效平台风味下**无法归一化**。
+   `recoverSuspectedBindingPath` 用两条
    线索尽力推断该行归属(另一平台风味重读 `normalizedPath`,以及行的
    `displayPath`);只要恢复出的路径确实是请求的祖先/本身、且比最佳干净匹配更
    具体(或根本没有干净匹配),就判 `bindingBroken`,**不落到父级/default**。
@@ -95,8 +91,8 @@ Flutter app 不另写一份,而是 import 同一个类
    path 读不出来"。这是 best-effort 门:一条与请求无关的坏行仍按原样跳过,不会
    株连其他工作区(见 `a corrupt stored row does not disable the others`)。
 
-`socket onError` 旧实现只打字面量 `'socket error'`,丢弃了异常本身;现在经
-`StarryLocalInjectionServer.describeSocketError` 保留 error 的 runtimeType 与
+`socket onError` 经 `StarryLocalInjectionServer.describeSocketError`
+保留 error 的 runtimeType 与
 `OSError` 数值 code(含 `SocketException.osError`)。**message 不原样记录**:走本包
 内保守脱敏 `_sanitizeMessage`(UNC/Windows 盘符/POSIX 绝对路径替换为 `<path>`、
 压成单行、限长),未知错误只回 runtimeType——**刻意不用 `error.toString()`**,避免
@@ -105,10 +101,9 @@ Flutter app 不另写一份,而是 import 同一个类
 
 ## 2. 跨仓契约:与 starry-dsh-plugin 成对维护
 
-客户端在 `D:\Starry-1.07\starry-dsh-plugin`(TypeScript)。**改协议必须两侧一起改。**
+客户端在同级 `starry-dsh-plugin`（TypeScript）。**改协议必须两侧一起改。**
 
-截至当前 HEAD(服务端 `9e3f865` / 客户端 `90339f2`),四条曾经不对齐的项
-**均已接线**:
+当前接口分工：
 
 | 项 | 现状 |
 |---|---|
@@ -117,13 +112,13 @@ Flutter app 不另写一份,而是 import 同一个类
 | `recall` | 客户端 wire 类型与导出俱在,`resolve-injections.ts:151` 原样序列化整个请求,**能发送**;只是 DSH 适配器当前未填 |
 | `model` | 两侧都填。客户端取自宿主本步 `variables.model` 快照(`src/dsh/index.ts:637-639`),**取不到就 fail-open 不发请求**(`:643`、`:686`),不猜默认值;还进了卡缓存键(`:840-845`) |
 
-**Linux discovery 两侧路径已完全对齐**,不要再当故障修:
+Linux discovery 两侧使用相同路径和选择顺序：
 
 - 服务端写 `$XDG_CONFIG_HOME/Starry/endpoint.json`
   (`endpoint_discovery_file.dart:63-66`),否则 `$HOME/.config/Starry/endpoint.json`(`:67-72`)
 - 客户端按同样顺序查找这两个路径(`src/client/discovery.ts:70-77`)
 - 目录段 `Starry/`、文件名 `endpoint.json`、`XDG_CONFIG_HOME` 空白值判定语义
-  三项**全部逐字对齐**;Linux 已是独立 `else if` 分支,旧的 macOS 误分类已移除
+  三项必须逐字对齐；Linux 使用独立平台分支
 - `~/.starry/endpoint.json` 仅作末位兜底,不影响命中
 
 ## 3. 重复与未接线
@@ -131,9 +126,7 @@ Flutter app 不另写一份,而是 import 同一个类
 **locator 解析**在服务端有 type / id 两份手写 `lastIndexOf` 实现,加公开的
 library 解析一处:
 
-- 取 library:只剩 `workspace_resolution.dart:139` 的公开 `libraryOfLocator`。
-  `file_bindings_read_source.dart` 曾有一份逐字节等价的私有 `_libraryOf`,
-  已删除,该处现直接调 `libraryOfLocator`。
+- 取 library：复用 `workspace_resolution.dart` 的公开 `libraryOfLocator`。
 - 取 type / id:`workspace_request_rewrite.dart:30` 与 `:22` —— 各仅一份。
   其 `hash < 0` 与 library 版 `hash <= 0` 的差异**是语义所需**
   (type 在 `#` 右侧,`#` 在下标 0 时 type 仍可解析),**不要"对齐"掉**
@@ -141,10 +134,8 @@ library 解析一处:
   (`:946-949` 说明:locator 语法属于 wire 契约,不属于任何一侧实现),
   不在收敛范围内
 
-**零调用项**(删前仍需确认不是对外契约):
+**测试与公开入口**：
 
-- `WorkspaceResolutionResult.isResolved` / `toJson()`、`FileBindingsReadSource.view`
-  已删除(均零引用;`toJson()` 仅自身测试,那条测试一并移除)。
 - `resolutionFailure()`(`workspace_resolution.dart:294`)—— 仅测试;
   生产走 `workspace_request_rewrite.dart:99-128` 的等价 throw
 
@@ -166,24 +157,16 @@ library 解析一处:
   任何本地用户都能读到 token 的窗口。改这一带时不要调换顺序。Windows 跳过
   (靠 `%APPDATA%` 继承 ACL),失败被有意吞掉(权限宽松好过服务起不来),
   但不再静默:`_warn` 会写 stderr 并记入 `EndpointDiscoveryFile.permissionWarnings`。
-- **为什么是"创建即 0600"而不是"创建后 chmod"**:曾经的实现按 umask 创建 `.tmp`
-  再调 `chmod` **子进程**收紧,于是 apiKey 会在一个可预测路径上以 0644 停留一次
-  fork/exec 的时间。这个窗口是**实测到的**,不是推断:独立观察进程在 8/8 次写入中
-  都抓到 `0o644`,中位 11.0ms(10.0–32.5ms);改为创建即 0600 + 进程内 `chmod(2)`
-  后,同一观察进程在 12/12 次写入中 `0o644` 采样为 **0/1753**,`.tmp` 存活期从
-  ~11ms 降到 ~0.3ms。子进程 `chmod` 实测 ~6.5ms/次,进程内 ~0.002ms/次。
-  **收紧仅靠终值断言看不出来** —— 终值一直是 0600,这正是该窗口长期不可见的原因;
-  钉住它的是 `endpoint_discovery_file_test.dart` 里那条用并发 isolate 采样 `.tmp`
-  的用例。
+- `.tmp` 必须创建即 0600，并在发布前确认权限；不得先按宽松 umask
+  创建再等待 chmod 子进程。验收同时检查终值与临时文件中间态，
+  `endpoint_discovery_file_test.dart` 的并发 isolate 用例覆盖中间态。
 - **0600 保证以"文件系统真的执行 ownership 权限"为前提。** 在强制固定权限的挂载上
   (典型是 WSL 的 DrvFs/9p `/mnt/<盘符>`,一切文件报 `777`、`chmod` 被静默忽略)
-  该保证**不成立**,且这不是代码能修的 —— 本仓实测:`/tmp`(tmpfs)`chmod 600` → `600`,
-  而 `/mnt/d`、`/mnt/c`(`9p aname=drvfs`)`chmod 600` 后仍是 `777`。
+  该保证不成立，必须验证目标文件系统实际应用权限位。
   把 discovery 文件放到这类挂载上,等于把 token 暴露给所有本地用户;
   `_restrictToOwner` 会在这种情况下产生一条 `permissionWarnings`。
-- **跨 uid 实际窃读未被验证**:本机只有一个普通用户且 `strace` 不可用,
-  上述结论建立在 mode 位与读取观察进程之上,**不是**来自另一账号的 syscall 轨迹。
-  不要在任何地方把它升级成"已证实跨用户窃读"。
+- 跨用户读取的判断必须有另一账号的实际访问证据，
+  不得仅凭 mode 位或同账号观察升级为“已证实跨用户窃读”。
 
 
 ## 5. 验证
@@ -194,25 +177,14 @@ dart test
 dart format --set-exit-if-changed .
 ```
 
-三条当前全绿。**计数随平台不同,必须分开看**:
+验证以当前命令结果为准，分别记录平台与跳过项。
+GitHub Actions 已停用；本地完成格式检查，不触发付费 CI。
 
-| 平台 | analyze | test | format |
-|---|---|---|---|
-| Linux(tmpfs,权限位生效) | 无 issue | **264 通过 + 0 skipped** | 35 文件 0 changed |
-| Windows | 无 issue | **270 通过 + 3 skipped** | 35 文件 0 changed |
-
-Windows 这一行为本机实测值（Dart 3.12.2）。R1 给 workspace 解析新增了第七个结局
-`bindingBroken`（见下），它的 5 个新用例与平台无关；Linux 行仍需在 Linux 上实跑，
-本机无法替其计数。
-
-CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
-提交前自己跑。
-
-那 3 个 skipped 来自 `endpoint_discovery_file_test.dart` 的 POSIX 权限位用例
+`endpoint_discovery_file_test.dart` 的 POSIX 权限位用例
 (两条终值用例 + 一条 `.tmp` 中间态用例),Windows 上跳过、Linux 上会实跑。
 **Windows 全绿对这三条不构成证据** —— 验收权限相关改动必须在 Linux 上跑,
-且 skipped 应为 0。在 Linux 侧跑本仓要用绝对路径的原生 Dart
-(`/home/allen/flutter/bin/cache/dart-sdk/bin/dart`);WSL 里 `which dart`
+且相关 skipped 应为 0。在 Linux 侧跑本仓要用原生 Linux Dart；
+WSL 里 `which dart`
 可能指向 Windows 版,在 Linux 下不可用。
 
 跑测试时会看到一行 `argument error: unknown --fault mode: "nonsense"`,
@@ -230,8 +202,7 @@ CI 不检查本包格式(详见 `starry_prompt_compiler/AGENTS.md` 第 4 节),
   互斥，最多一张角色卡；只交给 `LocatorInjectionAssetSource` 按指定库读取。
   宿主会话保留用户选择，Gateway 继续负责资源解析、匹配和预算。关闭的库不得
   回退当前库或默认角色。
-- 不写墓碑注释,不为假想未来预埋兼容层。旧端点 `/v1/rewrite`、`/v1/plan`
-  已移除并有 404 回归测试钉住(`test/http_contract_test.dart:125-126`),
-  **不要恢复**。当前端点恰三条:`POST /v1/injections:resolve`、
+- 不写墓碑注释，不为假想未来预埋兼容层。未声明的端点返回 404，
+  由 `test/http_contract_test.dart` 验证。当前端点恰三条:`POST /v1/injections:resolve`、
   `GET /v1/health`、`GET /v1/bindings`。
-- 不在工作区根目录 `D:\Starry-1.07` 下创建任何文件,规则见根目录 `AGENTS.md`。
+- 临时产物放系统临时目录，正式交付遵守工作区 `AGENTS.md`。

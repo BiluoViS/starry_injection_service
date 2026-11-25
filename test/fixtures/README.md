@@ -55,7 +55,7 @@
 | 三书全开 | 三个全传 | 多书摊平的确定性；跑 3 次结果应完全一致 |
 | 预算收紧 | 三书 + 调低 `injectRatio` | 低档条目先被裁；`ignoreBudget` 与常驻条目应保留。注意预算准入是**整条保留或整条丢弃**，正文不会被截断 |
 
-以上场景均已落成自动测试，见 `test/real_assets_e2e_test.dart`。
+对应场景由 `test/real_assets_e2e_test.dart` 验证。
 
 ## 资料来源
 
@@ -66,9 +66,8 @@ bilibili 卡拉彼丘 WIKI：米雪儿·李角色页、语音台词页、超弦�
 ## 校验
 
 ```powershell
-cd D:\Starry-1.07\starry_injection_service
+# 在 starry_injection_service 仓库根目录运行
 dart test test/real_assets_e2e_test.dart
 ```
 
-原 `validate-assets.mjs`（38 项 Node 侧检查）随 mock 一并退役 —— 它校验的是 JSON 形状，
-而现在这些资产每次测试都要真的走完 codec → compiler → resolve，覆盖面严格更强。
+测试通过 codec → compiler → resolve 的真实链路验证资产，而非仅核对 JSON 形状。
