@@ -131,6 +131,7 @@ class ResolveInjectionsRequest {
     this.workspaceId,
     this.model,
     this.alreadyInjected = const <String>{},
+    this.alreadyInjectedContent,
     this.budget,
     this.recall,
     this.assetLocators = const <String>[],
@@ -199,6 +200,9 @@ class ResolveInjectionsRequest {
       workspaceId: workspaceId,
       model: _optionalString(json, 'model'),
       alreadyInjected: _stringList(json, 'alreadyInjected').toSet(),
+      alreadyInjectedContent: json.containsKey('alreadyInjectedContent')
+          ? _stringList(json, 'alreadyInjectedContent').toSet()
+          : null,
       budget: rawBudget == null
           ? null
           : ResolveInjectionsBudget.fromJson(
@@ -250,6 +254,11 @@ class ResolveInjectionsRequest {
   /// `"<bookId>:<uid>"` tokens the host already injected in this session.
   final Set<String> alreadyInjected;
 
+  /// Exact body exclusions for a versioned role. Each token is a JSON array
+  /// containing the book locator, textual UID, and actual body digest.
+  /// A null digest conservatively excludes a logged entry whose body is unknown.
+  final Set<String>? alreadyInjectedContent;
+
   final ResolveInjectionsBudget? budget;
 
   /// Host override for recall thresholds, or null to use each book's own values.
@@ -299,6 +308,7 @@ class ResolvedEntry {
     required this.content,
     required this.insertionOrder,
     this.key,
+    this.contentDigest,
   });
 
   /// Opaque host-facing book identity: a full locator for library sources,
@@ -310,6 +320,7 @@ class ResolvedEntry {
   /// token, so the host must compare it as text and never parse it as a number.
   final String uid;
   final String content;
+  final String? contentDigest;
   final int insertionOrder;
 
   /// The primary key that fired, or `null` for always-on (constant) entries.
@@ -320,6 +331,7 @@ class ResolvedEntry {
     'uid': uid,
     if (key != null) 'key': key,
     'content': content,
+    if (contentDigest != null) 'contentDigest': contentDigest,
     'insertionOrder': insertionOrder,
   };
 }

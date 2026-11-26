@@ -21,6 +21,7 @@ void main() {
     List<String> books = const <String>['book-a'],
     String probe = '',
     Set<String> alreadyInjected = const <String>{},
+    Set<String>? alreadyInjectedContent,
     ResolveInjectionsBudget? budget,
   }) {
     return ResolveInjectionsRequest(
@@ -28,6 +29,7 @@ void main() {
       worldbookIds: books,
       probe: probe,
       alreadyInjected: alreadyInjected,
+      alreadyInjectedContent: alreadyInjectedContent,
       budget: budget,
     );
   }
@@ -480,6 +482,22 @@ void main() {
 
       expect(result.entries, hasLength(1));
       expect(result.entries.single.book, 'book-a');
+    });
+
+    test('unknown old bodies suppress only their own book and UID', () async {
+      final resolver = InjectionResolver(assetSource: twoBooks());
+      final result = await resolver.resolve(
+        request(
+          books: ['book-a', 'book-b'],
+          probe: 'alpha',
+          alreadyInjectedContent: {
+            canonicalPromptJson(['book-a', '1', null]),
+            canonicalPromptJson(['book-b', '2', promptDigest('old body')]),
+          },
+        ),
+      );
+      expect(result.entries.single.book, 'book-b');
+      expect(result.entries.single.contentDigest, isNotNull);
     });
 
     test('alreadyInjected also suppresses constant entries', () async {

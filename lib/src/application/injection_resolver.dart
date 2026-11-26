@@ -108,14 +108,29 @@ class InjectionResolver {
     final entries = <ResolvedEntry>[];
     for (final unit in _inInjectionOrder(admitted.units, flattened)) {
       final source = flattened.firstWhere((item) => item.unitId == unit.unitId);
-      final token = injectionToken(source.bookId, source.uid);
-      if (request.alreadyInjected.contains(token)) continue;
+      final seenContent = request.alreadyInjectedContent;
+      final digest = seenContent == null
+          ? null
+          : promptDigest(unit.expandedText);
+      if (seenContent == null
+          ? request.alreadyInjected.contains(
+              injectionToken(source.bookId, source.uid),
+            )
+          : seenContent.contains(
+                  canonicalPromptJson([source.bookId, source.uid, null]),
+                ) ||
+                seenContent.contains(
+                  canonicalPromptJson([source.bookId, source.uid, digest]),
+                )) {
+        continue;
+      }
       entries.add(
         ResolvedEntry(
           book: source.bookId,
           uid: source.uid,
           key: source.matchedKey,
           content: unit.expandedText,
+          contentDigest: digest,
           insertionOrder: source.compiled.insertionOrder,
         ),
       );
