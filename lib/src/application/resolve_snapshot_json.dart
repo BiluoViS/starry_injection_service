@@ -11,6 +11,10 @@ Future<String> resolveSnapshotJson(String input) async {
         raw['localPrompt'] is Map<String, dynamic>) {
       return localPromptJson(raw['localPrompt'] as Map<String, dynamic>);
     }
+    if (raw is Map<String, dynamic> &&
+        raw['localPreset'] is Map<String, dynamic>) {
+      return localPresetJson(raw['localPreset'] as Map<String, dynamic>);
+    }
     if (raw is! Map || raw['snapshot'] is! Map || raw['request'] is! Map) {
       throw const InjectionProtocolException(
         'snapshot and request are required',
