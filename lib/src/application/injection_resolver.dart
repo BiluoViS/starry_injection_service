@@ -44,6 +44,12 @@ class InjectionResolver {
   Future<ResolveInjectionsResult> resolve(
     ResolveInjectionsRequest request, {
     List<String>? assetLocators,
+    ({
+      List<String> history,
+      String personaDescription,
+      bool Function(WorldInfoPlacement) accepts,
+    })?
+    snapshotContext,
   }) async {
     // Nothing bound: answer immediately without touching storage, so a session
     // with no card and no books costs nothing.
@@ -86,18 +92,56 @@ class InjectionResolver {
       return ResolveInjectionsResult(card: card);
     }
 
-    final matches = _match(
-      flattened,
-      binding.card,
-      request,
-      _recursionDepthFor(books),
-      _recallFor(books, request.recall),
-    );
+    final recall = _recallFor(books, request.recall);
+    final boundCard = binding.card;
+    final matches = snapshotContext == null
+        ? _match(
+            flattened,
+            boundCard,
+            request,
+            _recursionDepthFor(books),
+            recall,
+          )
+        : _matcher.findMatchingEntriesWithMetadata(
+            entries: [for (final entry in flattened) entry.compiled],
+            context: WorldInfoMatchContext(
+              historyMessages: snapshotContext.history,
+              defaultScanSources: const [WorldInfoScanSource.history],
+              personaDescription: snapshotContext.personaDescription,
+              characterDescription: boundCard?.description ?? '',
+              characterPersonality: boundCard?.personality ?? '',
+              characterDepthPrompt: boundCard?.depthPrompt?.text ?? '',
+              scenario: boundCard?.scenario ?? '',
+              creatorNotes: boundCard?.creatorNotes ?? '',
+            ),
+            characterId: boundCard?.id ?? request.characterCardId,
+            characterTags: boundCard?.tags ?? const [],
+            worldbooks: {for (final book in books) book.id: book.book},
+            generationTrigger: 'normal',
+            recall: recall,
+          );
     if (matches.isEmpty) {
       return ResolveInjectionsResult(card: card);
     }
 
-    final admitted = _admit(matches, flattened, request);
+    final unplaced =
+        <({String book, String uid, WorldInfoPlacement placement})>[];
+    final placeable = snapshotContext == null
+        ? matches
+        : matches.where((match) {
+            final placement = _placement(match.entry);
+            if (snapshotContext.accepts(placement)) return true;
+            final source = flattened.firstWhere(
+              (item) => item.compiled.id == match.entry.id,
+            );
+            unplaced.add((
+              book: source.bookId,
+              uid: source.uid,
+              placement: placement,
+            ));
+            return false;
+          }).toList();
+    final admitted = _admit(placeable, flattened, request);
     _logDecisions(matches);
 
     // Dedupe last, after ordering and admission, so the host's already-injected
@@ -112,6 +156,9 @@ class InjectionResolver {
       final digest = seenContent == null
           ? null
           : promptDigest(unit.expandedText);
+      final placement = snapshotContext == null
+          ? null
+          : _placement(source.compiled);
       if (seenContent == null
           ? request.alreadyInjected.contains(
               injectionToken(source.bookId, source.uid),
@@ -132,12 +179,26 @@ class InjectionResolver {
           content: unit.expandedText,
           contentDigest: digest,
           insertionOrder: source.compiled.insertionOrder,
+          placement: placement,
         ),
       );
     }
 
-    return ResolveInjectionsResult(card: card, entries: entries);
+    return ResolveInjectionsResult(
+      card: card,
+      entries: entries,
+      unplaced: unplaced,
+    );
   }
+
+  WorldInfoPlacement _placement(WorldInfoEntry entry) => (
+    position: entry.position.name,
+    role: entry.messageRole,
+    depth: entry.position == WorldInfoPosition.atDepth ? entry.depth : null,
+    outlet: entry.position == WorldInfoPosition.outlet
+        ? entry.outletName
+        : null,
+  );
 
   /// Puts the admitted units into the response order the contract promises:
   /// `insertionOrder` ascending, ties broken by position in the flattened books.

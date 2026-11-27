@@ -27,9 +27,59 @@ Future<String> resolveSnapshotJson(String input) async {
     final source = CatalogSnapshotAssetSource.fromJson(
       Map<String, dynamic>.from(raw['snapshot'] as Map),
     );
-    final result = await InjectionResolver(
-      assetSource: source,
-    ).resolve(request);
+    final context = raw['worldInfo'];
+    final List<String>? history;
+    final int? appendableDepth;
+    final String? personaDescription;
+    if (context == null) {
+      history = null;
+      appendableDepth = null;
+      personaDescription = null;
+    } else if (context is Map &&
+        context['history'] is List &&
+        (context['history'] as List).every((value) => value is String) &&
+        context['appendableDepth'] is int &&
+        (context['appendableDepth'] as int) >= 0 &&
+        (context['appendableDepth'] as int) <=
+            (context['history'] as List).length &&
+        context['personaDescription'] is String) {
+      history = (context['history'] as List).cast<String>();
+      appendableDepth = context['appendableDepth'] as int;
+      personaDescription = context['personaDescription'] as String;
+    } else {
+      throw const InjectionProtocolException(
+        'invalid local world info context',
+      );
+    }
+    final result = await InjectionResolver(assetSource: source).resolve(
+      request,
+      snapshotContext: history == null
+          ? null
+          : (
+              history: history,
+              personaDescription: personaDescription!,
+              accepts: (placement) => switch (placement) {
+                (
+                  role: 'system',
+                  position: 'before' || 'after',
+                  depth: null,
+                  outlet: null,
+                ) =>
+                  true,
+                (
+                  role: 'user',
+                  position: 'atDepth',
+                  :final depth,
+                  outlet: null,
+                ) =>
+                  appendableDepth! > 0 &&
+                      depth != null &&
+                      depth >= 0 &&
+                      depth <= appendableDepth,
+                _ => false,
+              },
+            ),
+    );
     return jsonEncode({'ok': true, 'result': result.toJson()});
   } on Object catch (error) {
     return jsonEncode({

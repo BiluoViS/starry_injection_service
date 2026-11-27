@@ -309,6 +309,7 @@ class ResolvedEntry {
     required this.insertionOrder,
     this.key,
     this.contentDigest,
+    this.placement,
   });
 
   /// Opaque host-facing book identity: a full locator for library sources,
@@ -322,6 +323,7 @@ class ResolvedEntry {
   final String content;
   final String? contentDigest;
   final int insertionOrder;
+  final WorldInfoPlacement? placement;
 
   /// The primary key that fired, or `null` for always-on (constant) entries.
   final String? key;
@@ -333,6 +335,24 @@ class ResolvedEntry {
     'content': content,
     if (contentDigest != null) 'contentDigest': contentDigest,
     'insertionOrder': insertionOrder,
+    if (placement != null) 'placement': placement!.toJson(),
+  };
+}
+
+/// Only emitted by the private snapshot worker. The HTTP response stays flat.
+typedef WorldInfoPlacement = ({
+  String position,
+  String role,
+  int? depth,
+  String? outlet,
+});
+
+extension WorldInfoPlacementJson on WorldInfoPlacement {
+  Map<String, dynamic> toJson() => {
+    'position': position,
+    'role': role,
+    if (depth != null) 'depth': depth,
+    if (outlet != null) 'outlet': outlet,
   };
 }
 
@@ -359,6 +379,7 @@ class ResolveInjectionsResult {
     this.card,
     this.entries = const [],
     this.outcome = ResolveOutcome.resolved,
+    this.unplaced = const [],
   });
 
   /// The "nothing was bound" answer. Distinct from a resolved-but-empty result.
@@ -368,6 +389,8 @@ class ResolveInjectionsResult {
 
   final ResolvedCard? card;
   final List<ResolvedEntry> entries;
+  final List<({String book, String uid, WorldInfoPlacement placement})>
+  unplaced;
 
   /// Whether anything was bound at all.
   final ResolveOutcome outcome;
@@ -376,6 +399,15 @@ class ResolveInjectionsResult {
     'card': card?.toJson(),
     'entries': entries.map((entry) => entry.toJson()).toList(growable: false),
     'outcome': outcome.name,
+    if (unplaced.isNotEmpty)
+      'unplaced': [
+        for (final entry in unplaced)
+          {
+            'book': entry.book,
+            'uid': entry.uid,
+            'placement': entry.placement.toJson(),
+          },
+      ],
   };
 }
 
