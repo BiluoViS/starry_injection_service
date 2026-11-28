@@ -1,0 +1,7 @@
+dependency_overrides:
+  starry_character_card_codec:
+    path: ../starry_character_card_codec
+  starry_domain_entities:
+    path: ../starry_domain_entities
+  starry_prompt_compiler:
+    path: ../starry_prompt_compiler

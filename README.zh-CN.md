@@ -8,7 +8,7 @@
 
 ## 快速开始
 
-使用 Dart 3.9.2 或更新版本。将本仓库与 [Starry Character Card Codec](https://github.com/allenvissong-source/starry_character_card_codec)、[Starry Domain Entities](https://github.com/allenvissong-source/starry_domain_entities)、[Starry Prompt Compiler](https://github.com/allenvissong-source/starry_prompt_compiler) 克隆到同一父目录，保留仓库名。
+使用 Dart 3.9.2 或更新版本。克隆本仓库。依赖固定到 `pubspec.yaml` 中记录的 Git 提交。
 
 在本仓库使用空绑定启动本地示例：
 
@@ -27,6 +27,10 @@ curl -H 'X-Starry-Api-Version: 1' -H 'Authorization: Bearer example-key' \
 ```
 
 嵌入 Dart 应用时，使用 [`starry_injection_service.dart`](lib/starry_injection_service.dart)。
+
+本地联调时，将依赖仓库克隆到同级目录，把 [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) 复制为 `pubspec_overrides.yaml`，再运行 `dart pub get`。覆盖文件不会提交到 Git。
+
+发布依赖变更时，按 compiler → entities → codec → service 的顺序发布，并将下游 Git ref 更新到已发布的依赖提交，最后更新插件的 `core-source.json`。
 
 ## 许可证
 

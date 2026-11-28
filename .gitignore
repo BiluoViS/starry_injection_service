@@ -6,6 +6,7 @@ build/
 # A package (not an app), so the lockfile is not pinned: it would only
 # constrain consumers without protecting anyone.
 pubspec.lock
+pubspec_overrides.yaml
 
 # Editors
 .idea/
