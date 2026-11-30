@@ -29,7 +29,7 @@ class NormalizedWorkspacePath {
   /// The canonical form stored in `workspace_bindings.normalized_path`.
   final String key;
 
-  /// Root first, e.g. `['d:\\', 'starry-1.07', '_hook_probe']`.
+  /// Root first, e.g. `['d:\\', 'workspace', 'project']`.
   final List<String> segments;
 
   /// True when the path was interpreted with Windows semantics, which is what

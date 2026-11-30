@@ -454,7 +454,7 @@ void main() {
       'an unknown error keeps its runtime type and never carries a path',
       () {
         final line = StarryLocalInjectionServer.describeSocketError(
-          StateError('something at C:\\Users\\allen\\secret went wrong'),
+          StateError('something at C:\\Users\\example\\secret went wrong'),
         );
 
         // Fallback is the type, never the message: a diagnostics line must not

@@ -1,0 +1,103 @@
+{
+  "name": "岚港天气",
+  "description": "用于注入链路回归的原创虚构资料。",
+  "scan_depth": 6,
+  "token_budget": 768,
+  "recursive_scanning": false,
+  "extensions": {
+    "starry": {
+      "book_id": "atlas-weather",
+      "version": "1.0"
+    }
+  },
+  "entries": {
+    "0": {
+      "uid": 0,
+      "key": [
+        "蓝雾"
+      ],
+      "keysecondary": [],
+      "comment": "蓝雾",
+      "content": "【蓝雾】\n蓝雾多见于海水退到石阶以下时。若灯光突然染蓝，值守员应抄下风向与潮高，再通知线缆队检查灯罩。",
+      "constant": false,
+      "selective": false,
+      "order": 1,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "1": {
+      "uid": 1,
+      "key": [
+        "试光"
+      ],
+      "keysecondary": [],
+      "comment": "试光",
+      "content": "【试光】\n试光用一块磨砂玻璃校验灯色。先取背风面的读数，再与东堤的基准灯比较。两次差距超过一格就记为待复查。",
+      "constant": false,
+      "selective": false,
+      "order": 10,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "2": {
+      "uid": 2,
+      "key": [
+        "降雨线"
+      ],
+      "keysecondary": [],
+      "comment": "降雨线",
+      "content": "【降雨线】\n降雨线用来区分海面阵雨和岸上的雾气。",
+      "constant": false,
+      "selective": false,
+      "order": 20,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "3": {
+      "uid": 3,
+      "key": [
+        "陆亭",
+        "陆叔",
+        "陆离的父亲",
+        "避风棚"
+      ],
+      "keysecondary": [],
+      "comment": "陆亭",
+      "content": "【陆亭】\n陆亭上次巡堤时在避风棚歇脚。归队后将潮位手稿转交给记录组，今天由他女儿陆离替班。",
+      "constant": false,
+      "selective": false,
+      "order": 5,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "4": {
+      "uid": 4,
+      "key": [
+        "回港旗"
+      ],
+      "keysecondary": [],
+      "comment": "回港旗",
+      "content": "【回港旗】\n回港旗只在雾号和信号灯都不能用时展开。",
+      "constant": false,
+      "selective": false,
+      "order": 30,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    }
+  }
+}

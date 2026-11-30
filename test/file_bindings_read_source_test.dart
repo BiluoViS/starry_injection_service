@@ -36,15 +36,15 @@ void main() {
   group('short shape', () {
     test('a bare id is expanded to a device-library locator', () async {
       final source = await write('''
-{"workspaces": {"d:\\\\proj": {"card": "michele-lee",
- "worldbooks": ["klbq-collapse"]}}}
+{"workspaces": {"d:\\\\proj": {"card": "atlas-watcher",
+ "worldbooks": ["atlas-weather"]}}}
 ''');
       final view = await source.read();
 
       final assets = view.profiles.single.assets;
-      expect(assets[0].locator, 'local#character/michele-lee');
+      expect(assets[0].locator, 'local#character/atlas-watcher');
       expect(assets[0].role, 'card');
-      expect(assets[1].locator, 'local#worldbook/klbq-collapse');
+      expect(assets[1].locator, 'local#worldbook/atlas-weather');
       expect(assets[1].role, 'worldbook');
     });
 

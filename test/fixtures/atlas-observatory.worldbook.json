@@ -1,0 +1,168 @@
+{
+  "name": "岚港观测站",
+  "description": "用于注入链路回归的原创虚构资料。",
+  "scan_depth": 6,
+  "token_budget": 1024,
+  "recursive_scanning": false,
+  "extensions": {
+    "starry": {
+      "book_id": "atlas-observatory",
+      "version": "1.0"
+    }
+  },
+  "entries": {
+    "0": {
+      "uid": 0,
+      "key": [
+        "岚港"
+      ],
+      "keysecondary": [],
+      "comment": "岚港",
+      "content": "【岚港】\n岚港观测站每天抄录潮表。风切台与潮汐钟的读数由两班值守员交叉核实。",
+      "constant": true,
+      "selective": false,
+      "order": 1,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "1": {
+      "uid": 1,
+      "key": [
+        "折光"
+      ],
+      "keysecondary": [],
+      "comment": "折光",
+      "content": "【折光】\n折光是海雾中出现的彩带。制图员在风切台记录它的方向。",
+      "constant": false,
+      "selective": false,
+      "order": 10,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "2": {
+      "uid": 2,
+      "key": [
+        "雾灯"
+      ],
+      "keysecondary": [],
+      "comment": "雾灯",
+      "content": "【雾灯】\n雾灯照亮堤岸的检修梯。连续两次熄灭就应前往潮汐钟确认线路。",
+      "constant": false,
+      "selective": false,
+      "order": 20,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "3": {
+      "uid": 3,
+      "key": [
+        "风切台"
+      ],
+      "keysecondary": [],
+      "comment": "风切台",
+      "content": "【风切台】\n风切台除校验风速外，也能俯瞰西码头。",
+      "constant": false,
+      "selective": false,
+      "order": 30,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "4": {
+      "uid": 4,
+      "key": [
+        "潮汐钟"
+      ],
+      "keysecondary": [],
+      "comment": "潮汐钟",
+      "content": "【潮汐钟】\n潮汐钟靠浮筒牵引，每整点留下一格墨迹。",
+      "constant": false,
+      "selective": false,
+      "order": 40,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "5": {
+      "uid": 5,
+      "key": [
+        "逆折光"
+      ],
+      "keysecondary": [],
+      "comment": "逆折光",
+      "content": "【逆折光】\n逆折光可能使远处船灯看起来比实际位置更低。",
+      "constant": false,
+      "selective": false,
+      "order": 50,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "6": {
+      "uid": 6,
+      "key": [
+        "制图员"
+      ],
+      "keysecondary": [],
+      "comment": "制图员",
+      "content": "【制图员】\n制图员分开记录目测和仪器数据。",
+      "constant": false,
+      "selective": false,
+      "order": 60,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "7": {
+      "uid": 7,
+      "key": [
+        "回声井"
+      ],
+      "keysecondary": [],
+      "comment": "回声井",
+      "content": "【回声井】\n回声井可测量暗渠的水位。",
+      "constant": false,
+      "selective": false,
+      "order": 70,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "8": {
+      "uid": 8,
+      "key": [
+        "西码头"
+      ],
+      "keysecondary": [],
+      "comment": "西码头",
+      "content": "【西码头】\n西码头只开放靠岸最内侧的两个泊位。",
+      "constant": false,
+      "selective": false,
+      "order": 80,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    }
+  }
+}

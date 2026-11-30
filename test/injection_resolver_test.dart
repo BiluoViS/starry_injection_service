@@ -170,14 +170,14 @@ void main() {
                 id: 'first',
                 now: now,
                 entries: [
-                  testEntry(uid: 'z', keys: ['米雪儿的父亲'], content: '父亲失踪'),
+                  testEntry(uid: 'z', keys: ['陆离的父亲'], content: '父亲失踪'),
                 ],
               ),
               'second': testBook(
                 id: 'second',
                 now: now,
                 entries: [
-                  testEntry(uid: 'a', keys: ['米雪儿的父亲'], content: '父亲失踪'),
+                  testEntry(uid: 'a', keys: ['陆离的父亲'], content: '父亲失踪'),
                 ],
               ),
             },
@@ -741,7 +741,7 @@ void main() {
   group('scan scope', () {
     // Regression: the matcher treats an empty scanSources list as "scan every
     // source", so passing a context pre-filled with card text made every card
-    // keyword fire on every turn. With the real Kalabiyou card a bare "你好"
+    // keyword fire on every turn. With the real fixture card a bare "你好"
     // pulled in 20 entries, because the card's own description mentions most of
     // the worldbook's keywords.
     FakeAssetSource cardKeywordSource({
@@ -861,7 +861,7 @@ void main() {
   group('recursion', () {
     // Regression: the matcher cascades unconditionally — after each pass it
     // appends matched entries' CONTENT to the scan text and matches again. On the
-    // real Kalabiyou books (which cross-reference each other heavily) that turned
+    // real fixture books (which cross-reference each other heavily) that turned
     // "你好" into an almost total pull-in. SillyTavern gates this behind a
     // per-book `recursive_scanning` flag that defaults to OFF.
     FakeAssetSource chainSource({required bool recursive}) {

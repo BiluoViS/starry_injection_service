@@ -193,13 +193,13 @@ Future<_Outcome> _resolve({
       ..contentType = ContentType.json;
     request.write(
       jsonEncode(<String, dynamic>{
-        'characterCardId': 'michele-lee',
+        'characterCardId': 'atlas-watcher',
         'worldbookIds': <String>[
-          'klbq-worldview-core',
-          'klbq-factions',
-          'klbq-collapse',
+          'atlas-observatory',
+          'atlas-crews',
+          'atlas-weather',
         ],
-        'probe': '崩溃症',
+        'probe': '蓝雾',
         'alreadyInjected': <String>[],
       }),
     );

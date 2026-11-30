@@ -1,0 +1,151 @@
+{
+  "name": "岚港班组",
+  "description": "用于注入链路回归的原创虚构资料。",
+  "scan_depth": 6,
+  "token_budget": 1024,
+  "recursive_scanning": false,
+  "extensions": {
+    "starry": {
+      "book_id": "atlas-crews",
+      "version": "1.0"
+    }
+  },
+  "entries": {
+    "0": {
+      "uid": 0,
+      "key": [
+        "线缆队"
+      ],
+      "keysecondary": [],
+      "comment": "线缆队",
+      "content": "【线缆队】\n线缆队每天点收备用导线。",
+      "constant": false,
+      "selective": false,
+      "order": 10,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "1": {
+      "uid": 1,
+      "key": [
+        "夜巡队"
+      ],
+      "keysecondary": [],
+      "comment": "夜巡队",
+      "content": "【夜巡队】\n夜巡队从灯塔步行巡至东堤。",
+      "constant": false,
+      "selective": false,
+      "order": 20,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "2": {
+      "uid": 2,
+      "key": [
+        "记录组"
+      ],
+      "keysecondary": [],
+      "comment": "记录组",
+      "content": "【记录组】\n记录组把潮表装入不同颜色的纸套。",
+      "constant": false,
+      "selective": false,
+      "order": 30,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "3": {
+      "uid": 3,
+      "key": [
+        "值守员"
+      ],
+      "keysecondary": [],
+      "comment": "值守员",
+      "content": "【值守员】\n值守员应先交接未核对的读数，再填写当天的出入记录。",
+      "constant": true,
+      "selective": false,
+      "order": 5,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "4": {
+      "uid": 4,
+      "key": [
+        "值班长"
+      ],
+      "keysecondary": [],
+      "comment": "值班长",
+      "content": "【值班长】\n值班长负责在起雾时暂停堤外巡查。",
+      "constant": false,
+      "selective": false,
+      "order": 40,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "5": {
+      "uid": 5,
+      "key": [
+        "巡堤员"
+      ],
+      "keysecondary": [],
+      "comment": "巡堤员",
+      "content": "【巡堤员】\n巡堤员随身携带一枚有刻度的测绳。",
+      "constant": false,
+      "selective": false,
+      "order": 50,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "6": {
+      "uid": 6,
+      "key": [
+        "叶漫"
+      ],
+      "keysecondary": [],
+      "comment": "叶漫",
+      "content": "【叶漫】\n叶漫负责接报和调度，值班时在窗台放一面反光牌。",
+      "constant": false,
+      "selective": false,
+      "order": 60,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    },
+    "7": {
+      "uid": 7,
+      "key": [
+        "雾号手"
+      ],
+      "keysecondary": [],
+      "comment": "雾号手",
+      "content": "【雾号手】\n雾号手会在巡逻艇靠岸前鸣号两次。",
+      "constant": false,
+      "selective": false,
+      "order": 70,
+      "position": 0,
+      "disable": false,
+      "excludeRecursion": false,
+      "probability": 100,
+      "useProbability": false
+    }
+  }
+}

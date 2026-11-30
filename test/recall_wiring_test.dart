@@ -17,7 +17,7 @@ import 'support/fake_asset_source.dart';
 import 'support/test_entries.dart';
 
 /// A book whose entry the keyword path cannot reach: the author wrote the long
-/// form 「米雪儿的父亲」 while the probe says 「你父亲怎么了」.
+/// form 「陆离的父亲」 while the probe says 「你父亲怎么了」.
 Worldbook _bookWithLongKey({
   required DateTime now,
   String id = 'book',
@@ -31,7 +31,7 @@ Worldbook _bookWithLongKey({
       testEntry(
         uid: '1',
         bookId: id,
-        keys: const <String>['米雪儿的父亲'],
+        keys: const <String>['陆离的父亲'],
         content: '关于父亲的记载。',
       ),
     ],
@@ -67,7 +67,7 @@ void main() {
       );
       final result = await resolver.resolve(_request());
       expect(result.entries, hasLength(1));
-      expect(result.entries.single.key, '米雪儿的父亲');
+      expect(result.entries.single.key, '陆离的父亲');
     });
 
     test('a book cannot opt out with the removed field', () async {
@@ -148,7 +148,7 @@ void main() {
         },
         entries: <WorldbookEntry>[
           for (var i = 0; i < 4; i++)
-            testEntry(uid: '$i', keys: <String>['米雪儿的父亲$i'], content: '父亲$i'),
+            testEntry(uid: '$i', keys: <String>['陆离的父亲$i'], content: '父亲$i'),
         ],
       );
       final resolver = InjectionResolver(
@@ -326,7 +326,7 @@ void main() {
 
       final line = lines.singleWhere((item) => item.contains('reason='));
       expect(line, contains('reason=semantic'));
-      expect(line, contains('key=米雪儿的父亲'));
+      expect(line, contains('key=陆离的父亲'));
       expect(line, contains('score='));
       expect(
         line,
@@ -349,7 +349,7 @@ void main() {
         ),
         logger: lines.add,
       );
-      await resolver.resolve(_request(probe: '说说米雪儿的父亲'));
+      await resolver.resolve(_request(probe: '说说陆离的父亲'));
 
       final line = lines.singleWhere((item) => item.contains('reason='));
       expect(line, contains('reason=keyword'));

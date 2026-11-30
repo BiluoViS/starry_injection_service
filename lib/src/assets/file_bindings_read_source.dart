@@ -45,7 +45,7 @@ const String deviceLibraryWire = 'local';
 /// {
 ///   "profiles": [
 ///     {"id": "p1", "name": "Default", "isDefault": true,
-///      "assets": [{"locator": "local#character/michele-lee", "role": "card"}]}
+///      "assets": [{"locator": "local#character/atlas-watcher", "role": "card"}]}
 ///   ],
 ///   "workspaces": [{"normalizedPath": "d:\\proj", "profileId": "p1"}],
 ///   "openLibraries": ["local"]
@@ -56,8 +56,8 @@ const String deviceLibraryWire = 'local';
 ///
 /// ```json
 /// {
-///   "default": {"card": "michele-lee", "worldbooks": ["klbq-collapse"]},
-///   "workspaces": {"d:\\proj": {"card": "michele-lee", "worldbooks": []}}
+///   "default": {"card": "atlas-watcher", "worldbooks": ["atlas-weather"]},
+///   "workspaces": {"d:\\proj": {"card": "atlas-watcher", "worldbooks": []}}
 /// }
 /// ```
 ///

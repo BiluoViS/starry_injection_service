@@ -61,7 +61,7 @@ class ResolveInjectionsBudget {
 ///
 /// There is deliberately no `enabled` field. Recall is not a feature to switch on
 /// — it is the fix for keyword matching being broken in Chinese, where an author's
-/// key 「米雪儿的父亲」 never fires for 「你父亲怎么了」 because `contains` cannot
+/// key 「陆离的父亲」 never fires for 「你父亲怎么了」 because `contains` cannot
 /// see the shared substring. A host asking to turn that off would be asking for
 /// incorrect matching, and since the symptom is a *missing* injection, nobody
 /// would ever notice it had been turned off.

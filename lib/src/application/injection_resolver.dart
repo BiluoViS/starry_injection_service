@@ -236,7 +236,7 @@ class InjectionResolver {
   ///    off), and it matters enormously here: the matcher treats an empty source
   ///    list as "scan everything", so handing it a context pre-filled with card
   ///    text would make every card keyword fire on every turn — a plain "你好"
-  ///    would drag in the entire worldbook because the card mentions 弦化, 欧泊
+  ///    would drag in the entire worldbook because the card mentions 折光, 叶漫
   ///    and so on.
   ///  * entries that *did* opt in (the codec translated their `match*` flags into
   ///    canonical `scanSources`) get the full context, and the matcher scopes it
@@ -329,7 +329,7 @@ class InjectionResolver {
   /// The matcher cascades unconditionally: after each pass it appends the matched
   /// entries' *content* to the scan text and matches again, up to its own default
   /// depth of 3. Worldbook content is dense with cross-references, so on the real
-  /// Kalabiyou books that turned "你好" into an almost total pull-in — one entry
+  /// bundled worldbook fixtures that turned "你好" into an almost total pull-in — one entry
   /// mentions 弦化, which matches another, which mentions 巴布洛, and so on.
   ///
   /// SillyTavern gates exactly this behind a per-book `recursive_scanning` flag
@@ -378,7 +378,7 @@ class InjectionResolver {
   /// Recall thresholds for this request. Recall itself always runs.
   ///
   /// Substring keyword matching only fires when the probe contains the whole key,
-  /// which is backwards for Chinese: authors write 「米雪儿的父亲」 while users type
+  /// which is backwards for Chinese: authors write 「陆离的父亲」 while users type
   /// 「你父亲怎么了」, and `contains` cannot see the shared 父亲. Recall closes that
   /// gap, so it is not optional — **there is no off switch at any layer**:
   ///

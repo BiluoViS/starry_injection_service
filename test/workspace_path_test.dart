@@ -8,15 +8,8 @@ String _key(String path, {bool? windows}) =>
 void main() {
   group('normalizeWorkspacePath', () {
     test('folds case on Windows so config.toml and rollout agree', () {
-      // The observed mismatch this exists for: Codex's config.toml writes
-      // [projects.'d:\starry-1.07\_hook_probe'] all lowercase while the rollout
-      // log carries "D:\\Starry-1.07\\_hook_probe". Without folding, a binding
-      // written by one is invisible to the other -- and the symptom is a
-      // *missing* injection, which looks like the feature being broken.
-      expect(
-        _key(r'D:\Starry-1.07\_hook_probe'),
-        _key(r'd:\starry-1.07\_hook_probe'),
-      );
+      // A stored lowercase binding must match a mixed-case runtime path.
+      expect(_key(r'D:\Workspace\Project'), _key(r'd:\workspace\project'));
     });
 
     test('unifies separators', () {
@@ -41,13 +34,13 @@ void main() {
     test('reduces every spelling of one directory to a single key', () {
       // The whole point of the type: all of these are the same directory.
       final keys = <String>{
-        _key(r'D:\Starry-1.07\_hook_probe'),
-        _key(r'd:\starry-1.07\_hook_probe'),
-        _key('D:/Starry-1.07/_hook_probe'),
-        _key(r'D:\Starry-1.07\_hook_probe\'),
-        _key(r'D:\Starry-1.07\.\_hook_probe'),
-        _key(r'D:\Starry-1.07\other\..\_hook_probe'),
-        _key(r'  D:\Starry-1.07\_hook_probe  '),
+        _key(r'D:\Workspace\Project'),
+        _key(r'd:\workspace\project'),
+        _key('D:/Workspace/Project'),
+        _key(r'D:\Workspace\Project\'),
+        _key(r'D:\Workspace\.\Project'),
+        _key(r'D:\Workspace\other\..\Project'),
+        _key(r'  D:\Workspace\Project  '),
       };
       expect(keys, hasLength(1));
     });
@@ -62,9 +55,9 @@ void main() {
     });
 
     test('handles UNC paths, root included', () {
-      final unc = normalizeWorkspacePath(r'\\wsl$\Ubuntu\home\allen\projects');
+      final unc = normalizeWorkspacePath(r'\\server\share\workspace\projects');
       expect(unc.isWindows, isTrue);
-      expect(unc.segments.first, r'\\wsl$\ubuntu');
+      expect(unc.segments.first, r'\\server\share');
       expect(unc.segments, contains('projects'));
       expect(_key(r'\\WSL$\Ubuntu\home'), _key(r'\\wsl$\ubuntu\home'));
     });
@@ -72,7 +65,7 @@ void main() {
     test('infers the style from the path when not told', () {
       expect(normalizeWorkspacePath(r'D:\x').isWindows, isTrue);
       expect(normalizeWorkspacePath(r'\\server\share\x').isWindows, isTrue);
-      expect(normalizeWorkspacePath('/home/allen/x').isWindows, isFalse);
+      expect(normalizeWorkspacePath('/home/user/x').isWindows, isFalse);
     });
 
     test('rejects a relative path instead of guessing a working directory', () {
@@ -230,10 +223,8 @@ void main() {
       // The stored row and the host's report will not agree on case or
       // separators; the key is what has to agree.
       final result = resolveWorkspaceBinding(
-        normalizeWorkspacePath(r'D:\Starry-1.07\_hook_probe'),
-        <WorkspaceBindingCandidate<String>>[
-          candidate('d:/starry-1.07/', 'root'),
-        ],
+        normalizeWorkspacePath(r'D:\Workspace\Project'),
+        <WorkspaceBindingCandidate<String>>[candidate('d:/workspace/', 'root')],
       );
       expect(result?.value, 'root');
     });
