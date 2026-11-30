@@ -15,14 +15,16 @@ Local loopback service that exposes resolved prompt injections to external plugi
 - Tests: `dart test` must pass on Linux as well as Windows; two POSIX permission cases only
   execute on Linux.
 
-## Known governance context (2026-09-19)
+## Known governance context
 
-- The `.tmp` intermediate file is created at umask default (`0o644`) and only tightened afterwards,
-  leaving a measured ~29 ms window in which the full apiKey is world-readable.
-- Permission tightening uses a `chmod` subprocess (~6.3 ms) instead of an in-process syscall (~0.2 ms);
-  the subprocess overhead is the direct cause of the window width.
-- Existing POSIX tests assert only the final file mode, so the window stays invisible to them.
-- On DrvFs (`/mnt/*`) the resulting mode is `777`, so the 0600 guarantee does not hold there.
+- The `.tmp` file is created owner-only (0600) before it holds the apiKey; `_restrictToOwner`
+  re-asserts the mode before `renameSync`, which is the step that publishes the file.
+  `endpoint_discovery_file_test.dart` observes the intermediate state from a concurrent isolate.
+- Permission tightening is an in-process `chmod(2)`, not a `chmod(1)` subprocess. The subprocess's
+  fork/exec used to hold a world-readable window open (~6.5 ms measured, against ~0.002 ms for
+  the syscall).
+- On DrvFs/9p `/mnt/*` mounts the resulting mode stays `777`; `chmod` is silently ignored, so the
+  0600 guarantee does not hold there. That is a mount property, not an application defect.
 - `outcome` is produced by this service and consumed end-to-end by the dsh-plugin client. The
   server serializes it on the resolve response (`lib/src/protocol/resolve_injections.dart:334,339`);
   the plugin reads `body.outcome` and branches on `plan.outcome === "noBinding"`
