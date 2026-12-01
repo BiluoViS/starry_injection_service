@@ -28,6 +28,8 @@ curl -H 'X-Starry-Api-Version: 1' -H 'Authorization: Bearer example-key' \
 
 To embed the service in a Dart app, use [`starry_injection_service.dart`](lib/starry_injection_service.dart).
 
+File and catalog adapters preserve group greetings, lore conditions, entry qualification, budget priorities and projection identities. Conditional lore stays closed without trusted host access state.
+
 For local development, clone the dependencies alongside this repository, copy [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) to `pubspec_overrides.yaml`, and run `dart pub get`. The override file is ignored by Git.
 
 When publishing dependency changes, publish compiler → entities → codec → service in order and update each downstream Git ref to the published dependency commit. Then update the plugin's `core-source.json`.

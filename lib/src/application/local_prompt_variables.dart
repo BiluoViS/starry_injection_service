@@ -354,6 +354,7 @@ const _fields = <(String, String, List<String>)>[
   ('scenario', '情境', ['scenario']),
   ('first_message', '开场白', ['first_mes', 'greeting']),
   ('alternate_greetings', '备用开场白', ['alternate_greetings']),
+  ('group_only_greetings', '群聊专用开场白', ['group_only_greetings']),
   ('example_messages', '示例对话', ['mes_example', 'examples']),
   ('system_prompt', '角色系统提示', ['system_prompt', 'char_system_prompt']),
   (
@@ -382,6 +383,7 @@ String _fieldDescription(String field) => switch (field) {
   'scenario' => '对话发生的情境与初始关系。',
   'first_message' => '角色的默认开场白。',
   'alternate_greetings' => '备用开场白列表；整体为 JSON，用 .0、.1 等读取单条。',
+  'group_only_greetings' => '群聊专用开场白列表；整体为 JSON，用 .0、.1 等读取单条。',
   'example_messages' => '用于展示角色说话方式的示例对话。',
   'system_prompt' => '角色卡附带的系统提示正文。',
   'post_history_instructions' => '角色卡指定的历史后指令正文。',

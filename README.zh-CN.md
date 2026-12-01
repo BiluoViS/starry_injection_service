@@ -28,6 +28,8 @@ curl -H 'X-Starry-Api-Version: 1' -H 'Authorization: Bearer example-key' \
 
 嵌入 Dart 应用时，使用 [`starry_injection_service.dart`](lib/starry_injection_service.dart)。
 
+文件和目录快照适配器保留群聊开场白、条件定义、条目资格、预算优先级和投射身份。缺少宿主可信访问状态时，条件世界书保持关闭。
+
 本地联调时，将依赖仓库克隆到同级目录，把 [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) 复制为 `pubspec_overrides.yaml`，再运行 `dart pub get`。覆盖文件不会提交到 Git。
 
 发布依赖变更时，按 compiler → entities → codec → service 的顺序发布，并将下游 Git ref 更新到已发布的依赖提交，最后更新插件的 `core-source.json`。

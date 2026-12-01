@@ -41,11 +41,13 @@ void main() {
         '{{char}}/{{char.name}}/{{description}}/{{char.description}}',
         '{{char.alternate_greetings.1}}/{{depth_prompt.text}}/{{char.depth_prompt.depth}}',
         '{{char.talkativeness}}/{{char.is_system}}/{{char.tags}}/{{getvar::Empty}}',
+        '{{char.group_only_greetings.0}}/{{group_only_greetings}}',
       ],
       card: {
         'name': 'Ada',
         'description': '{{user}}认识的{{char}}',
         'alternate_greetings': ['你好', '再见'],
+        'group_only_greetings': ['大家好'],
         'depth_prompt': {'text': '保持{{char}}的口吻', 'depth': 0, 'role': 'system'},
         'talkativeness': 0,
         'is_system': false,
@@ -57,6 +59,7 @@ void main() {
       'Ada/Ada/旅人认识的Ada/旅人认识的Ada',
       '再见/保持Ada的口吻/0',
       '0/false/["旅途","冒险"]/',
+      '大家好/["大家好"]',
     ]);
     final catalogue = (result['variables'] as List)
         .cast<Map<String, dynamic>>();

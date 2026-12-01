@@ -206,10 +206,8 @@ class InjectionResolver {
   /// This has to happen *here*, not before admission.
   /// [WorldInfoBudgetAdmissionService] sorts only internally, to decide who gets
   /// the remaining tokens; the plan it returns is the input order minus the
-  /// dropped units. So the service still owns *presentation* order, while the
-  /// core still owns *priority* — and feeding it units in flatten order is what
-  /// makes its `sourceOrder` tie-break mean "position in the host's book list"
-  /// instead of "whichever keyword the user happened to type first".
+  /// dropped units. The service restores presentation order independently of
+  /// the core's budget priority and stable unit ID ordering.
   List<CompiledPromptUnit> _inInjectionOrder(
     List<CompiledPromptUnit> units,
     List<_FlatEntry> flattened,
@@ -432,9 +430,7 @@ class InjectionResolver {
 
   /// Flattens books into one list, strictly in host-requested order.
   ///
-  /// Order matters beyond aesthetics: the compiler uses source position as a
-  /// tie-breaker, so a non-deterministic flatten (e.g. iterating a Map) would
-  /// make injection order drift between runs on equal-priority entries.
+  /// Source position breaks display order ties in the response.
   List<_FlatEntry> _flatten(List<ResolvedWorldbook> books) {
     final flattened = <_FlatEntry>[];
     var index = 0;

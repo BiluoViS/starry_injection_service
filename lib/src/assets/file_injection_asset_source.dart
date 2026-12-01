@@ -141,7 +141,7 @@ class FileInjectionAssetSource implements InjectionAssetSource {
     }
     final embedded = card?.embeddedWorldBook;
     return InjectionBinding(
-      card: card == null ? null : _projectCard(card.draft),
+      card: card == null ? null : _projectCard(card.draft, cardId),
       worldbooks: books,
       embeddedWorldbook: embedded == null
           ? null
@@ -351,6 +351,9 @@ class FileInjectionAssetSource implements InjectionAssetSource {
       characterFilter: model.characterFilter ?? const <String, dynamic>{},
       entryScanDepth: model.scanDepth,
       insertionOrder: model.insertionOrder,
+      budgetPriority: model.budgetPriority,
+      eligibility: model.eligibility,
+      unitProjections: model.unitProjections,
       vectorizedValue: model.vectorized?.toString(),
       displayIndex: model.displayIndex,
       isFavorite: model.isFavorite,
@@ -366,9 +369,9 @@ class FileInjectionAssetSource implements InjectionAssetSource {
     );
   }
 
-  Character _projectCard(CharacterDraft draft) {
+  Character _projectCard(CharacterDraft draft, String cardId) {
     return Character(
-      id: draft.id,
+      id: cardId,
       ownerUserId: _fileOwnerUserId,
       name: draft.name,
       nickname: draft.nickname,
@@ -377,6 +380,8 @@ class FileInjectionAssetSource implements InjectionAssetSource {
       scenario: draft.scenario,
       firstMessage: draft.firstMessage,
       alternateGreetings: draft.alternateGreetings,
+      groupOnlyGreetings: draft.groupOnlyGreetings,
+      loreConditions: draft.loreConditions,
       exampleMessages: draft.exampleMessages,
       systemPrompt: draft.systemPrompt,
       // Same field, longer name on the runtime side.

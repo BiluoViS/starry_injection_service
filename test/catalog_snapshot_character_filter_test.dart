@@ -1,11 +1,33 @@
 import 'dart:convert';
 
 import 'package:starry_injection_service/src/application/resolve_snapshot_json.dart';
+import 'package:starry_injection_service/src/assets/catalog_snapshot_asset_source.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('catalog card retains authored condition definitions', () async {
+    const locator = 'account:fixture#character/card';
+    final source = CatalogSnapshotAssetSource.fromJson({
+      'schemaVersion': 1,
+      'accountId': '1001',
+      'assets': [
+        {
+          'locator': locator,
+          'content': {
+            'id': 'card',
+            'name': 'Ada',
+            'lore_conditions': {
+              'visited': {'label': 'Visit the harbor'},
+            },
+          },
+        },
+      ],
+    });
+    final binding = await source.loadLocators([locator]);
+    expect(binding.card!.loreConditions['visited']?.label, 'Visit the harbor');
+  });
   test(
-    'locator-bound snapshots apply include and exclude by character ID',
+    'snapshot recall checks both character identity and locked conditions',
     () async {
       const card = 'account:fixture#character/card';
       const book = 'account:fixture#worldbook/book';
@@ -27,6 +49,17 @@ void main() {
                             'id': 'book',
                             'name': 'Lore',
                             'entries': [
+                              {
+                                'worldbook_id': 'book',
+                                'entry_uid': 'locked',
+                                'keys': ['orbit'],
+                                'content': 'Locked orbit lore',
+                                'enabled': true,
+                                'use_probability': false,
+                                'eligibility': {
+                                  'required_conditions': ['visited'],
+                                },
+                              },
                               for (final type in ['include', 'exclude'])
                                 {
                                   'worldbook_id': 'book',

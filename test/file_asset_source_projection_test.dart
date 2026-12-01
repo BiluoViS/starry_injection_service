@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 import 'package:starry_injection_service/starry_injection_service_dev.dart';
+import 'package:starry_injection_service/starry_injection_service.dart';
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
 
@@ -57,6 +58,49 @@ void main() {
         parser: CardParseService(),
       );
     }
+
+    test(
+      'stable file role identity admits scoped shared and embedded lore',
+      () async {
+        Map<String, dynamic> book(String uid) => {
+          'name': 'Scoped',
+          'entries': [
+            {
+              'uid': uid,
+              'content': '$uid body',
+              'enabled': true,
+              'constant': true,
+              'use_probability': false,
+              'eligibility': {
+                'speaker_scope': ['card-a'],
+              },
+            },
+          ],
+        };
+        final source = await sourceWith(
+          book('shared'),
+          cardJson: {'name': 'Ada', 'character_book': book('embedded')},
+        );
+        final result = await InjectionResolver(assetSource: source).resolve(
+          const ResolveInjectionsRequest(
+            characterCardId: 'card-a',
+            worldbookIds: ['book-a'],
+            probe: '',
+          ),
+        );
+        expect(result.entries.map((entry) => entry.uid), [
+          'embedded',
+          'shared',
+        ]);
+        expect(
+          (await source.load(
+            characterCardId: 'card-a',
+            worldbookIds: [],
+          )).card!.id,
+          'card-a',
+        );
+      },
+    );
 
     test('every entry field survives the projection', () async {
       // Deliberately all non-default: 0/false/'' would pass even if the
@@ -107,6 +151,19 @@ void main() {
             'character_filter': <String, dynamic>{'type': 'include'},
             'scan_depth': 8,
             'insertion_order': -100,
+            'budget_priority': 80,
+            'eligibility': {
+              'required_conditions': ['visited'],
+              'speaker_scope': ['card-a'],
+            },
+            'unit_projections': [
+              {
+                'asset_id': 'shared-book',
+                'revision': 'a',
+                'unit_id': 'entry',
+                'scope': 'default',
+              },
+            ],
             'display_index': 12,
             'is_favorite': true,
             'extensions': <String, dynamic>{
@@ -155,6 +212,10 @@ void main() {
       expect(entry.content, 'the content');
       expect(entry.keys, <String>['k1', 'k2']);
       expect(entry.secondaryKeys, <String>['s1']);
+      expect(entry.budgetPriority, 80);
+      expect(entry.eligibility!.requiredConditions, ['visited']);
+      expect(entry.eligibility!.speakerScope, ['card-a']);
+      expect(entry.unitProjections.single.assetId, 'shared-book');
 
       // Matching semantics — the fields whose loss is invisible at runtime.
       expect(
@@ -339,6 +400,10 @@ void main() {
             'scenario': 'card scenario',
             'first_mes': 'hello there',
             'alternate_greetings': <String>['alt one'],
+            'group_only_greetings': <String>['group greeting'],
+            'lore_conditions': {
+              'visited': {'label': 'Visit the harbor'},
+            },
             'mes_example': 'example dialogue',
             'system_prompt': 'system prompt text',
             'post_history_instructions': 'trailing instructions',
@@ -366,6 +431,8 @@ void main() {
       expect(card.scenario, 'card scenario');
       expect(card.firstMessage, 'hello there');
       expect(card.alternateGreetings, <String>['alt one']);
+      expect(card.groupOnlyGreetings, ['group greeting']);
+      expect(card.loreConditions['visited']?.label, 'Visit the harbor');
       expect(card.exampleMessages, 'example dialogue');
       expect(card.systemPrompt, 'system prompt text');
       // The draft calls this `historyInstructions`; same value, longer name here.
