@@ -150,6 +150,7 @@ Future<WorkspaceRequestRewrite?> rewriteWorkspaceRequest(
           workspaceId: request.workspaceId,
           model: request.model,
           alreadyInjected: request.alreadyInjected,
+          alreadyInjectedContent: request.alreadyInjectedContent,
           budget: request.budget,
           recall: request.recall,
         ),
@@ -182,6 +183,7 @@ Future<WorkspaceRequestRewrite?> rewriteWorkspaceRequest(
           // remains request identity and must survive this binding rewrite.
           model: request.model,
           alreadyInjected: request.alreadyInjected,
+          alreadyInjectedContent: request.alreadyInjectedContent,
           budget: request.budget,
           recall: request.recall,
         ),

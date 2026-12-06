@@ -55,6 +55,7 @@ void main() {
   test('closed selected account never substitutes the local default', () async {
     final reply = await handleResolve({
       'assetLocators': ['account:closed#character/same-id'],
+      'alreadyInjectedContent': <String>[],
     }, InjectionResolver(assetSource: _LocatorSource()));
     expect(reply.statusCode, 409);
     expect(reply.body['error'], 'library_unavailable');

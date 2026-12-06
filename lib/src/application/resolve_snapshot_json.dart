@@ -20,17 +20,18 @@ Future<String> resolveSnapshotJson(String input) async {
         'snapshot and request are required',
       );
     }
+    final source = CatalogSnapshotAssetSource.fromJson(
+      Map<String, dynamic>.from(raw['snapshot'] as Map),
+    );
     final request = ResolveInjectionsRequest.fromJson(
       Map<String, dynamic>.from(raw['request'] as Map),
+      installedEditionId: source.editionId,
     );
     if (request.assetLocators.isEmpty) {
       throw const InjectionProtocolException(
         'snapshot request requires locators',
       );
     }
-    final source = CatalogSnapshotAssetSource.fromJson(
-      Map<String, dynamic>.from(raw['snapshot'] as Map),
-    );
     final context = raw['worldInfo'];
     final List<String>? history;
     final int? appendableDepth;

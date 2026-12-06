@@ -16,11 +16,16 @@
 /// echoes the set back on the next turn so the same entry is not injected twice.
 String injectionToken(String bookId, String uid) => '$bookId:$uid';
 
+final _installedLocator = RegExp(
+  r'^edition:[0-9a-f]{64}#(character|worldbook)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
 /// The host's token budget for this step, in the host's own yardstick.
 ///
-/// The core never guesses the host's tokenizer: `charsPerToken` and the two
-/// overheads come from the caller, so a host with a different measurement can
-/// stay accurate without changing the core.
+/// The allowance is max(0, floor(contextWindow * injectRatio) - currentEstimate).
+/// Entry costs use the endpoint's fixed UTF-16 div-4 plus 4 estimate; the optional
+/// estimation fields are accepted but do not change that cost. The model host
+/// remains responsible for its final context budget.
 class ResolveInjectionsBudget {
   const ResolveInjectionsBudget({
     required this.contextWindow,
@@ -137,7 +142,12 @@ class ResolveInjectionsRequest {
     this.assetLocators = const <String>[],
   });
 
-  factory ResolveInjectionsRequest.fromJson(Map<String, dynamic> json) {
+  /// [installedEditionId] is supplied only by the private local worker after
+  /// decoding its edition envelope. HTTP never opts into this address space.
+  factory ResolveInjectionsRequest.fromJson(
+    Map<String, dynamic> json, {
+    String? installedEditionId,
+  }) {
     final rawBudget = json['budget'];
     if (rawBudget != null && rawBudget is! Map) {
       throw const InjectionProtocolException('budget must be an object');
@@ -159,9 +169,13 @@ class ResolveInjectionsRequest {
       );
     }
     for (final locator in locators) {
-      if (!RegExp(
-        r'^(local|account:[^#/:\s]+)#(character|worldbook)/[^#/\s]+$',
-      ).hasMatch(locator)) {
+      final valid = installedEditionId == null
+          ? RegExp(
+              r'^(local|account:[^#/:\s]+)#(character|worldbook)/[^#/\s]+$',
+            ).hasMatch(locator)
+          : locator.startsWith('edition:$installedEditionId#') &&
+                _installedLocator.hasMatch(locator);
+      if (!valid) {
         throw const InjectionProtocolException('invalid asset locator');
       }
     }
@@ -254,9 +268,10 @@ class ResolveInjectionsRequest {
   /// `"<bookId>:<uid>"` tokens the host already injected in this session.
   final Set<String> alreadyInjected;
 
-  /// Exact body exclusions for a versioned role. Each token is a JSON array
-  /// containing the book locator, textual UID, and actual body digest.
-  /// A null digest conservatively excludes a logged entry whose body is unknown.
+  /// Post-admission body exclusions for HTTP and snapshot resolves. When
+  /// non-null this replaces [alreadyInjected]. Each string encodes a compact
+  /// JSON array containing the response book identity, textual UID, and body
+  /// digest. A null digest excludes only the named book and UID.
   final Set<String>? alreadyInjectedContent;
 
   final ResolveInjectionsBudget? budget;

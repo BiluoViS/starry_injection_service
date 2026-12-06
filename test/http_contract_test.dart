@@ -33,6 +33,20 @@ void main() {
               now: now,
               entries: [
                 testEntry(uid: '1', keys: <String>['dragon']),
+                testEntry(uid: '2', keys: <String>['unicorn']),
+              ],
+            ),
+            'budget-book': testBook(
+              id: 'budget-book',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: 'first',
+                  content: 'lore',
+                  constant: true,
+                  budgetPriority: 10,
+                ),
+                testEntry(uid: 'second', content: 'more', constant: true),
               ],
             ),
           },
@@ -130,6 +144,127 @@ void main() {
       expect((await send(method: 'GET', body: null)).status, 405);
       expect((await send(method: 'PUT')).status, 405);
     });
+  });
+
+  group('HTTP/worker field boundary', () {
+    test('installed edition addresses remain worker-only', () async {
+      final digest = 'd' * 64;
+      final response = await send(
+        body: {
+          'assetLocators': [
+            'edition:$digest#character/23c1621c-a8a7-4eda-bcd6-b5ac0e20c5c6',
+          ],
+          'installedEditionId': digest,
+          'snapshot': {
+            'editionId': digest,
+            'schemaVersion': 1,
+            'assets': <Object>[],
+          },
+          'probe': 'dragon',
+        },
+      );
+      expect(response.status, 400);
+    });
+    test('private worker inputs do not change the flat HTTP plan', () async {
+      const body = <String, dynamic>{
+        'characterCardId': 'card-a',
+        'worldbookIds': ['book-a'],
+        'probe': 'dragon',
+      };
+      const privateFields = <String, Object>{
+        'messages': [
+          {'role': 'user', 'content': 'unicorn'},
+        ],
+        'history': ['unicorn'],
+        'worldInfo': {
+          'history': ['unicorn'],
+          'personaDescription': '',
+          'appendableDepth': 1,
+        },
+        'snapshot': {
+          'schemaVersion': 1,
+          'accountId': 'fixture',
+          'assets': <Object>[],
+        },
+        'request': {'characterCardId': 'other-card', 'probe': 'unrelated'},
+        'localPrompt': {},
+        'localPreset': {},
+      };
+      final baseline = await send(body: body);
+      expect(baseline.status, 200);
+      final plan = baseline.json!;
+      expect(plan.keys, unorderedEquals(['card', 'entries', 'outcome']));
+      expect((plan['entries'] as List).single, {
+        'book': 'book-a',
+        'uid': '1',
+        'key': 'dragon',
+        'content': 'entry content',
+        'insertionOrder': 0,
+      });
+      for (final field in privateFields.entries) {
+        final response = await send(body: {...body, field.key: field.value});
+        expect(response.status, 200, reason: field.key);
+        expect(response.json, plan, reason: field.key);
+      }
+      // A private envelope alone cannot select resources or trigger matching.
+      final envelopeOnly = await send(body: privateFields);
+      expect(envelopeOnly.status, 200);
+      expect(envelopeOnly.json, {
+        'card': null,
+        'entries': <Object>[],
+        'outcome': 'noBinding',
+      });
+    });
+
+    test(
+      'body exclusions replace identity dedupe without reallocating budget',
+      () async {
+        const body = <String, dynamic>{
+          'characterCardId': 'card-a',
+          'worldbookIds': ['budget-book'],
+          'budget': {
+            'contextWindow': 5,
+            'currentEstimate': 0,
+            'injectRatio': 1,
+          },
+          'alreadyInjected': ['budget-book:first'],
+        };
+        final legacy = await send(body: body);
+        expect(legacy.status, 200);
+        expect(legacy.json!['entries'], isEmpty);
+        final versioned = await send(
+          body: {...body, 'alreadyInjectedContent': <String>[]},
+        );
+        expect(versioned.status, 200);
+        final entries = versioned.json!['entries'] as List;
+        final digest = promptDigest('lore');
+        expect(entries.single, {
+          'book': 'budget-book',
+          'uid': 'first',
+          'content': 'lore',
+          'contentDigest': digest,
+          'insertionOrder': 0,
+        });
+        for (final tokenDigest in [digest, null]) {
+          final duplicate = await send(
+            body: {
+              ...body,
+              'alreadyInjectedContent': [
+                jsonEncode(['budget-book', 'first', tokenDigest]),
+              ],
+            },
+          );
+          expect(duplicate.status, 200);
+          expect(
+            duplicate.json!['entries'],
+            isEmpty,
+            reason: 'the budget does not refill after exclusions',
+          );
+          expect(duplicate.json!['card'], versioned.json!['card']);
+          expect(duplicate.json!['outcome'], 'resolved');
+        }
+      },
+    );
   });
 
   group('auth and version', () {
