@@ -66,6 +66,50 @@ void main() {
     expect(response.body['outcome'], 'resolved');
   });
 
+  test('workspace binding preserves the body exclusion mode', () async {
+    final resolver = InjectionResolver(
+      assetSource: FakeAssetSource(
+        cards: {'c1': testCard(now: testEpoch, id: 'c1')},
+        embeddedBooks: {
+          'c1': testBook(
+            id: 'embedded',
+            now: testEpoch,
+            entries: [testEntry(uid: '1', constant: true)],
+          ),
+        },
+      ),
+    );
+    final bindings = _StubBindings(_viewWith('local#character/c1'));
+    const body = {
+      'workspacePath': r'D:\Proj',
+      'alreadyInjected': ['card:embedded:1'],
+    };
+    final changed = await handleResolve(
+      {
+        ...body,
+        'alreadyInjectedContent': ['["card:embedded","1","old-digest"]'],
+      },
+      resolver,
+      bindings: bindings,
+    );
+    expect(changed.statusCode, 200);
+    expect(
+      (changed.body['entries'] as List).single,
+      containsPair('contentDigest', promptDigest('entry content')),
+    );
+    final duplicate = await handleResolve(
+      {
+        ...body,
+        'alreadyInjectedContent': ['["card:embedded","1",null]'],
+      },
+      resolver,
+      bindings: bindings,
+    );
+    expect(duplicate.statusCode, 200);
+    expect(duplicate.body['entries'], isEmpty);
+    expect(duplicate.body['card'], changed.body['card']);
+  });
+
   test('nothing bound is 200 with outcome noBinding', () async {
     final response = await _resolve(
       <String, dynamic>{'workspacePath': r'D:\Proj', 'probe': 'hi'},
