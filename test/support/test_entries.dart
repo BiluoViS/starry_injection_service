@@ -30,6 +30,7 @@ WorldbookEntry testEntry({
   bool caseSensitive = false,
   bool matchWholeWords = false,
   int insertionOrder = 0,
+  int budgetPriority = 0,
   Map<String, dynamic> extensions = const <String, dynamic>{},
 }) {
   return WorldbookEntry(
@@ -70,6 +71,7 @@ WorldbookEntry testEntry({
     characterFilter: const <String, dynamic>{},
     entryScanDepth: null,
     insertionOrder: insertionOrder,
+    budgetPriority: budgetPriority,
     vectorizedValue: null,
     displayIndex: 0,
     isFavorite: false,

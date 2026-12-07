@@ -432,43 +432,46 @@ void main() {
       expect(result.entries.first.insertionOrder, -20);
     });
 
-    test('equal-priority entries keep host-requested book order', () async {
-      final source = FakeAssetSource(
-        books: <String, Worldbook>{
-          'book-a': testBook(
-            id: 'book-a',
-            now: now,
-            entries: [
-              testEntry(uid: '1', keys: <String>['alpha']),
-            ],
-          ),
-          'book-b': testBook(
-            id: 'book-b',
-            now: now,
-            entries: [
-              testEntry(uid: '2', keys: <String>['alpha']),
-            ],
-          ),
-        },
-      );
-      final resolver = InjectionResolver(assetSource: source);
+    test(
+      'equally placed response entries keep host-requested book order',
+      () async {
+        final source = FakeAssetSource(
+          books: <String, Worldbook>{
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: '1', keys: <String>['alpha']),
+              ],
+            ),
+            'book-b': testBook(
+              id: 'book-b',
+              now: now,
+              entries: [
+                testEntry(uid: '2', keys: <String>['alpha']),
+              ],
+            ),
+          },
+        );
+        final resolver = InjectionResolver(assetSource: source);
 
-      final forward = await resolver.resolve(
-        request(books: const <String>['book-a', 'book-b'], probe: 'alpha'),
-      );
-      final reversed = await resolver.resolve(
-        request(books: const <String>['book-b', 'book-a'], probe: 'alpha'),
-      );
+        final forward = await resolver.resolve(
+          request(books: const <String>['book-a', 'book-b'], probe: 'alpha'),
+        );
+        final reversed = await resolver.resolve(
+          request(books: const <String>['book-b', 'book-a'], probe: 'alpha'),
+        );
 
-      expect(forward.entries.map((entry) => entry.book).toList(), <String>[
-        'book-a',
-        'book-b',
-      ]);
-      expect(reversed.entries.map((entry) => entry.book).toList(), <String>[
-        'book-b',
-        'book-a',
-      ]);
-    });
+        expect(forward.entries.map((entry) => entry.book).toList(), <String>[
+          'book-a',
+          'book-b',
+        ]);
+        expect(reversed.entries.map((entry) => entry.book).toList(), <String>[
+          'book-b',
+          'book-a',
+        ]);
+      },
+    );
 
     test('alreadyInjected suppresses a keyword entry', () async {
       final resolver = InjectionResolver(assetSource: twoBooks());
@@ -588,36 +591,37 @@ void main() {
       expect(first.toJson().toString(), second.toJson().toString());
     });
 
-    // The tie-break must come from where the entry *sits* in the flattened book
-    // list, never from where the matcher happened to find it. Deriving it from
-    // match position (the old `sourceOrder: units.length`) makes both the budget
-    // contest and the response order depend on which keyword the user typed.
-    group('source order is positional, not discovery order', () {
-      test('probe wording does not reorder equal-priority entries', () async {
-        final source = FakeAssetSource(
-          books: <String, Worldbook>{
-            'book-a': testBook(
-              id: 'book-a',
-              now: now,
-              entries: [
-                testEntry(uid: 'first', keys: <String>['aaa']),
-                testEntry(uid: 'second', keys: <String>['bbb']),
-              ],
-            ),
-          },
-        );
-        final resolver = InjectionResolver(assetSource: source);
+    // Budget selection uses priority and stable identity. After admission,
+    // response placement ties use the flattened book position, not discovery.
+    group('budget priority and response placement are independent', () {
+      test(
+        'probe wording does not reorder equally placed response entries',
+        () async {
+          final source = FakeAssetSource(
+            books: <String, Worldbook>{
+              'book-a': testBook(
+                id: 'book-a',
+                now: now,
+                entries: [
+                  testEntry(uid: 'first', keys: <String>['aaa']),
+                  testEntry(uid: 'second', keys: <String>['bbb']),
+                ],
+              ),
+            },
+          );
+          final resolver = InjectionResolver(assetSource: source);
 
-        // Mention the second entry's keyword first, so discovery order and
-        // positional order disagree.
-        final result = await resolver.resolve(request(probe: 'bbb then aaa'));
+          // Mention the second entry's keyword first, so discovery order and
+          // positional order disagree.
+          final result = await resolver.resolve(request(probe: 'bbb then aaa'));
 
-        expect(
-          result.entries.map((entry) => entry.uid).toList(),
-          <String>['first', 'second'],
-          reason: 'book position decides, not which keyword appeared first',
-        );
-      });
+          expect(
+            result.entries.map((entry) => entry.uid).toList(),
+            <String>['first', 'second'],
+            reason: 'book position decides, not which keyword appeared first',
+          );
+        },
+      );
 
       test('two scan passes hand off in positional order', () async {
         // An opt-in entry is matched in the second pass, so a discovery-order
@@ -659,53 +663,130 @@ void main() {
       });
 
       test(
-        'under pressure the surviving entry is the positionally earlier one',
+        'stable identity wins budget ties against source and placement',
         () async {
-          // Same tier and same insertionOrder, so `sourceOrder` alone decides who
-          // gets the single available slot.
-          final source = FakeAssetSource(
-            books: <String, Worldbook>{
-              'book-a': testBook(
-                id: 'book-a',
-                now: now,
-                entries: [
-                  testEntry(
-                    uid: 'early',
-                    keys: <String>['bbb'],
-                    content: 'A' * 200,
-                  ),
-                  testEntry(
-                    uid: 'late',
-                    keys: <String>['aaa'],
-                    content: 'B' * 200,
-                  ),
-                ],
-              ),
-            },
+          // Both entries cost 54. The smaller runtime ID belongs to early even
+          // when late is first in the source, presentation and probe text.
+          expect(
+            promptDigest([
+              'book-a',
+              'early',
+            ]).compareTo(promptDigest(['book-a', 'late'])),
+            lessThan(0),
           );
-          final resolver = InjectionResolver(assetSource: source);
+          for (final reverseSource in [false, true]) {
+            for (final lateOrder in [-10, 0, 10]) {
+              final entries = [
+                testEntry(
+                  uid: 'late',
+                  keys: <String>['aaa'],
+                  content: 'B' * 200,
+                  insertionOrder: lateOrder,
+                ),
+                testEntry(
+                  uid: 'early',
+                  keys: <String>['bbb'],
+                  content: 'A' * 200,
+                ),
+              ];
+              final resolver = InjectionResolver(
+                assetSource: FakeAssetSource(
+                  books: {
+                    'book-a': testBook(
+                      id: 'book-a',
+                      now: now,
+                      entries: reverseSource
+                          ? entries.reversed.toList()
+                          : entries,
+                    ),
+                  },
+                ),
+              );
+              for (final probe in ['aaa bbb', 'bbb aaa']) {
+                final tight = await resolver.resolve(
+                  request(
+                    probe: probe,
+                    budget: const ResolveInjectionsBudget(
+                      contextWindow: 80,
+                      currentEstimate: 0,
+                      injectRatio: 1,
+                    ),
+                  ),
+                );
+                expect(tight.entries.map((entry) => entry.uid), ['early']);
 
-          final result = await resolver.resolve(
-            request(
-              // 'aaa' (the later entry) is matched first by discovery.
-              probe: 'aaa bbb',
-              budget: const ResolveInjectionsBudget(
-                contextWindow: 200,
-                currentEstimate: 0,
-                injectRatio: 0.4,
-              ),
-            ),
-          );
-
-          expect(result.entries.map((entry) => entry.uid).toList(), <String>[
-            'early',
-          ]);
+                final ample = await resolver.resolve(
+                  request(
+                    probe: probe,
+                    budget: const ResolveInjectionsBudget(
+                      contextWindow: 108,
+                      currentEstimate: 0,
+                      injectRatio: 1,
+                    ),
+                  ),
+                );
+                final lateFirst =
+                    lateOrder < 0 || (lateOrder == 0 && !reverseSource);
+                expect(
+                  ample.entries.map((entry) => entry.uid),
+                  lateFirst ? ['late', 'early'] : ['early', 'late'],
+                );
+              }
+            }
+          }
         },
       );
 
-      test('insertionOrder still outranks position', () async {
-        // Position is only the tie-break: a later entry with a lower
-        // insertionOrder must still be injected first.
+      test(
+        'numeric budget priority wins against identity and placement',
+        () async {
+          final resolver = InjectionResolver(
+            assetSource: FakeAssetSource(
+              books: {
+                'book-a': testBook(
+                  id: 'book-a',
+                  now: now,
+                  entries: [
+                    testEntry(
+                      uid: 'early',
+                      constant: true,
+                      content: 'A' * 200,
+                      insertionOrder: -10,
+                      budgetPriority: 10,
+                    ),
+                    testEntry(
+                      uid: 'late',
+                      constant: true,
+                      content: 'B' * 200,
+                      insertionOrder: 10,
+                      budgetPriority: 80,
+                    ),
+                  ],
+                ),
+              },
+            ),
+          );
+          for (final allowance in [54, 108]) {
+            final result = await resolver.resolve(
+              request(
+                budget: ResolveInjectionsBudget(
+                  contextWindow: allowance,
+                  currentEstimate: 0,
+                  injectRatio: 1,
+                ),
+              ),
+            );
+            expect(
+              result.entries.map((entry) => entry.uid),
+              allowance == 54 ? ['late'] : ['early', 'late'],
+            );
+          }
+        },
+      );
+
+      test('response insertionOrder outranks source position', () async {
+        // With both entries admitted, source position only breaks placement
+        // ties: a later source entry with lower insertionOrder is returned first.
         final source = FakeAssetSource(
           books: <String, Worldbook>{
             'book-a': testBook(
@@ -1038,7 +1119,7 @@ void main() {
     });
 
     test(
-      'the embedded book leads, winning ties against shared books',
+      'admitted embedded entries lead shared entries at equal placement',
       () async {
         final resolver = InjectionResolver(assetSource: withEmbedded());
 
@@ -1098,6 +1179,99 @@ void main() {
   });
 
   group('budget', () {
+    test(
+      'allowance floors the share, subtracts estimate and clamps to zero',
+      () {
+        for (final (window, estimate, ratio, expected) in [
+          (1, 0, 0.7, 0),
+          (3, 0, 0.5, 1),
+          (3, 1, 0.5, 0),
+          (3, 2, 0.5, 0),
+          (101, 2, 0.5, 48),
+          (1000, 0, 0.9, 900),
+          (1000, 0, 1.0, 1000),
+        ]) {
+          final budget = ResolveInjectionsBudget.fromJson({
+            'contextWindow': window,
+            'currentEstimate': estimate,
+            'injectRatio': ratio,
+          });
+          expect(budget.availableTokens, expected);
+        }
+        expect(
+          const ResolveInjectionsBudget(
+            contextWindow: 1000,
+            currentEstimate: 100,
+          ).availableTokens,
+          600,
+        );
+      },
+    );
+
+    test(
+      'external share admits exact fit without another cap or reserve',
+      () async {
+        for (final cost in [900, 901]) {
+          final resolver = InjectionResolver(
+            assetSource: FakeAssetSource(
+              books: {
+                'book-a': testBook(
+                  id: 'book-a',
+                  now: now,
+                  entries: [
+                    testEntry(
+                      uid: 'exact',
+                      constant: true,
+                      content: 'A' * ((cost - 4) * 4),
+                    ),
+                  ],
+                ),
+              },
+            ),
+          );
+          final result = await resolver.resolve(
+            request(
+              budget: const ResolveInjectionsBudget(
+                contextWindow: 1000,
+                currentEstimate: 0,
+                injectRatio: 0.9,
+              ),
+            ),
+          );
+          expect(result.entries, hasLength(cost == 900 ? 1 : 0));
+        }
+      },
+    );
+
+    test('accepted estimation fields do not alter fixed entry cost', () async {
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: {
+            'book-a': testBook(
+              id: 'book-a',
+              now: now,
+              entries: [
+                testEntry(uid: 'fixed', constant: true, content: 'ABCD'),
+              ],
+            ),
+          },
+        ),
+      );
+      final result = await resolver.resolve(
+        request(
+          budget: ResolveInjectionsBudget.fromJson({
+            'contextWindow': 5,
+            'currentEstimate': 0,
+            'injectRatio': 1,
+            'charsPerToken': 1,
+            'blockOverhead': 100,
+            'messageOverhead': 100,
+          }),
+        ),
+      );
+      expect(result.entries.single.uid, 'fixed');
+    });
+
     test('literal text and raw-text cost survive flat planning', () async {
       const text = '  {{char}} / {{setvar::x::1}} / 中文  \n';
       final cost = (text.trim().length / 4).ceil() + 4;

@@ -22,9 +22,10 @@ final _installedLocator = RegExp(
 
 /// The host's token budget for this step, in the host's own yardstick.
 ///
-/// The core never guesses the host's tokenizer: `charsPerToken` and the two
-/// overheads come from the caller, so a host with a different measurement can
-/// stay accurate without changing the core.
+/// The allowance is max(0, floor(contextWindow * injectRatio) - currentEstimate).
+/// Entry costs use the endpoint's fixed UTF-16 div-4 plus 4 estimate; the optional
+/// estimation fields are accepted but do not change that cost. The model host
+/// remains responsible for its final context budget.
 class ResolveInjectionsBudget {
   const ResolveInjectionsBudget({
     required this.contextWindow,
@@ -267,9 +268,10 @@ class ResolveInjectionsRequest {
   /// `"<bookId>:<uid>"` tokens the host already injected in this session.
   final Set<String> alreadyInjected;
 
-  /// Exact body exclusions for a versioned role. Each token is a JSON array
-  /// containing the book locator, textual UID, and actual body digest.
-  /// A null digest conservatively excludes a logged entry whose body is unknown.
+  /// Post-admission body exclusions for HTTP and snapshot resolves. When
+  /// non-null this replaces [alreadyInjected]. Each string encodes a compact
+  /// JSON array containing the response book identity, textual UID, and body
+  /// digest. A null digest excludes only the named book and UID.
   final Set<String>? alreadyInjectedContent;
 
   final ResolveInjectionsBudget? budget;

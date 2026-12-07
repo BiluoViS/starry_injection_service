@@ -243,9 +243,9 @@ class InjectionResolver {
   /// Both groups see the same entry list, so cross-entry recursion still works;
   /// results are merged de-duplicated and restored to flatten order.
   ///
-  /// Note what this method deliberately does **not** do: it does not sort by
-  /// priority. Ordering is the admission service's job — it owns the five-key
-  /// precedence (mandatory, ignoreBudget, tier, injectionOrder, sourceOrder).
+  /// This method does not sort by budget priority. The admission service owns
+  /// ignoreBudget, tier, numeric budgetPriority and stable unit ID precedence
+  /// for this external allowance; response placement is restored afterwards.
   /// Pre-sorting here would either duplicate that logic or, worse, disagree with
   /// it. All this restores is the deterministic flatten order, so the two matcher
   /// passes cannot make the hand-off depend on which group matched first.
@@ -595,10 +595,9 @@ class _FlatEntry {
 
   /// Position in the flattened book list, assigned once at flatten time.
   ///
-  /// This is the compiler's last-resort tie-breaker, and it must reflect the
-  /// *host's requested* book order — not the order the matcher happened to
-  /// discover entries in. Deriving it later (e.g. from match position) would let
-  /// which keyword the user typed reshuffle equal-priority entries.
+  /// Breaks response placement ties after admission, not budget priority ties.
+  /// It reflects the host's requested book order rather than keyword discovery,
+  /// so probe wording cannot reshuffle equally placed response entries.
   final int sourceOrder;
   final WorldInfoEntry compiled;
   String? matchedKey;
