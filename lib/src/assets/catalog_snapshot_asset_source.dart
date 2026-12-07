@@ -11,13 +11,26 @@ import 'injection_asset_source.dart';
 /// matching and admission remain in [InjectionResolver].
 class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
   CatalogSnapshotAssetSource.fromJson(Map<String, dynamic> snapshot) {
-    if (snapshot['schemaVersion'] != 1 ||
-        snapshot['accountId'] is! String ||
-        (snapshot['accountId'] as String).isEmpty ||
-        snapshot['assets'] is! List) {
+    final edition = snapshot['editionId'];
+    final account = snapshot['accountId'];
+    if (snapshot['schemaVersion'] != 1 || snapshot['assets'] is! List) {
       throw const InjectionProtocolException('invalid catalog snapshot');
     }
-    final owner = snapshot['accountId'] as String;
+    if (snapshot.containsKey('editionId')) {
+      if (snapshot.containsKey('accountId') ||
+          edition is! String ||
+          !_editionDigest.hasMatch(edition)) {
+        throw const InjectionProtocolException(
+          'invalid installed edition identity',
+        );
+      }
+      _editionId = edition;
+    } else if (account is! String || account.isEmpty) {
+      throw const InjectionProtocolException(
+        'invalid catalog account identity',
+      );
+    }
+    final owner = _editionId == null ? account as String : '[device-library]';
     final assets = snapshot['assets'] as List;
     if (assets.isEmpty || assets.length > 256) {
       throw const InjectionProtocolException('invalid snapshot asset count');
@@ -26,9 +39,7 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
       final asset = _map(raw, 'asset');
       final locator = asset['locator'];
       if (locator is! String ||
-          !RegExp(
-            r'^account:[^#/:\s]+#(character|worldbook)/[^#/\s]+$',
-          ).hasMatch(locator) ||
+          !_validLocator(locator) ||
           _cards.containsKey(locator) ||
           _books.containsKey(locator)) {
         throw const InjectionProtocolException('invalid snapshot locator');
@@ -41,13 +52,27 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
       if (locator.contains('#character/')) {
         _cards[locator] = _card(content, owner, id);
       } else {
-        _books[locator] = _book(content, owner, id);
+        _books[locator] = _book(content, owner, id, fixed: _editionId != null);
       }
     }
     if (_cards.length != 1) {
       throw const InjectionProtocolException('snapshot requires one character');
     }
   }
+
+  String? _editionId;
+  String? get editionId => _editionId;
+  static final _editionDigest = RegExp(r'^[0-9a-f]{64}$');
+  static final _accountLocator = RegExp(
+    r'^account:[^#/:\s]+#(character|worldbook)/[^#/\s]+$',
+  );
+  static final _editionLocator = RegExp(
+    r'^edition:[0-9a-f]{64}#(character|worldbook)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+  );
+  bool _validLocator(String value) => _editionId == null
+      ? _accountLocator.hasMatch(value)
+      : value.startsWith('edition:$_editionId#') &&
+            _editionLocator.hasMatch(value);
 
   final _cards = <String, Character>{};
   final _books = <String, Worldbook>{};
@@ -65,7 +90,9 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
 
   @override
   Future<InjectionBinding> loadLocators(List<String> locators) async {
-    if (locators.toSet().length != locators.length ||
+    if ((_editionId != null &&
+            locators.length != _cards.length + _books.length) ||
+        locators.toSet().length != locators.length ||
         locators.where(_cards.containsKey).length != 1 ||
         locators.any(
           (locator) =>
@@ -115,7 +142,12 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
     );
   }
 
-  static Worldbook _book(Map<String, dynamic> data, String owner, String id) {
+  static Worldbook _book(
+    Map<String, dynamic> data,
+    String owner,
+    String id, {
+    required bool fixed,
+  }) {
     final entries = data['entries'];
     if (entries is! List) {
       throw const InjectionProtocolException(
@@ -124,12 +156,17 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
     }
     final models = <WorldInfoEntryModel>[];
     final seen = <String>{};
-    for (final raw in entries) {
+    for (final (index, raw) in entries.indexed) {
       final entry = _map(raw, 'entry');
-      if (entry['worldbook_id'] != id ||
-          entry['entry_uid'] is! String ||
-          (entry['entry_uid'] as String).isEmpty ||
-          !seen.add(entry['entry_uid'] as String)) {
+      // Older formal bytes may predate stable published UIDs. Derive a
+      // deterministic ID from the immutable this-worldbook position only.
+      final uid = fixed
+          ? entry['uid'] ?? 'fixed-entry:$index'
+          : entry['entry_uid'];
+      if ((!fixed && entry['worldbook_id'] != id) ||
+          uid is! String ||
+          uid.isEmpty ||
+          !seen.add(uid)) {
         throw const InjectionProtocolException(
           'invalid snapshot entry identity',
         );
@@ -139,11 +176,13 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
         WorldInfoEntryModel.fromJson({
           ...entry,
           'id': 0,
-          'uid': entry['entry_uid'],
-          'order': entry['entry_order'] ?? 0,
-          'group': entry['group_name'] ?? '',
-          'vectorized': entry['vectorized_value'],
-          'scan_depth': entry['entry_scan_depth'],
+          'uid': uid,
+          if (!fixed) ...{
+            'order': entry['entry_order'] ?? 0,
+            'group': entry['group_name'] ?? '',
+            'vectorized': entry['vectorized_value'],
+            'scan_depth': entry['entry_scan_depth'],
+          },
         }),
       );
     }

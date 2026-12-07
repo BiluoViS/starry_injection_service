@@ -16,6 +16,10 @@
 /// echoes the set back on the next turn so the same entry is not injected twice.
 String injectionToken(String bookId, String uid) => '$bookId:$uid';
 
+final _installedLocator = RegExp(
+  r'^edition:[0-9a-f]{64}#(character|worldbook)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+
 /// The host's token budget for this step, in the host's own yardstick.
 ///
 /// The core never guesses the host's tokenizer: `charsPerToken` and the two
@@ -137,7 +141,12 @@ class ResolveInjectionsRequest {
     this.assetLocators = const <String>[],
   });
 
-  factory ResolveInjectionsRequest.fromJson(Map<String, dynamic> json) {
+  /// [installedEditionId] is supplied only by the private local worker after
+  /// decoding its edition envelope. HTTP never opts into this address space.
+  factory ResolveInjectionsRequest.fromJson(
+    Map<String, dynamic> json, {
+    String? installedEditionId,
+  }) {
     final rawBudget = json['budget'];
     if (rawBudget != null && rawBudget is! Map) {
       throw const InjectionProtocolException('budget must be an object');
@@ -159,9 +168,13 @@ class ResolveInjectionsRequest {
       );
     }
     for (final locator in locators) {
-      if (!RegExp(
-        r'^(local|account:[^#/:\s]+)#(character|worldbook)/[^#/\s]+$',
-      ).hasMatch(locator)) {
+      final valid = installedEditionId == null
+          ? RegExp(
+              r'^(local|account:[^#/:\s]+)#(character|worldbook)/[^#/\s]+$',
+            ).hasMatch(locator)
+          : locator.startsWith('edition:$installedEditionId#') &&
+                _installedLocator.hasMatch(locator);
+      if (!valid) {
         throw const InjectionProtocolException('invalid asset locator');
       }
     }

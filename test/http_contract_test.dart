@@ -132,6 +132,27 @@ void main() {
     });
   });
 
+  group('HTTP/worker field boundary', () {
+    test('installed edition addresses remain worker-only', () async {
+      final digest = 'd' * 64;
+      final response = await send(
+        body: {
+          'assetLocators': [
+            'edition:$digest#character/23c1621c-a8a7-4eda-bcd6-b5ac0e20c5c6',
+          ],
+          'installedEditionId': digest,
+          'snapshot': {
+            'editionId': digest,
+            'schemaVersion': 1,
+            'assets': <Object>[],
+          },
+          'probe': 'dragon',
+        },
+      );
+      expect(response.status, 400);
+    });
+  });
+
   group('auth and version', () {
     test('missing version is 400', () async {
       final response = await send(version: null);
