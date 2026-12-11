@@ -9,7 +9,7 @@
 // then how they behave, then the situation, then examples, then the trailing
 // instructions that must survive closest to the response.
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 /// Builds `systemText` for a [Character].
 class CardSystemTextRenderer {

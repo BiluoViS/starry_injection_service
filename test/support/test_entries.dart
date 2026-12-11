@@ -6,7 +6,7 @@
 // covered by the codec's own tests, plus the projection tests in
 // `file_asset_source_projection_test.dart`.
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 /// Fixed timestamp for fixtures that do not care about time.
 ///

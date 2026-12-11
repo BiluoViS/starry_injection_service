@@ -74,6 +74,65 @@ Map<String, dynamic> entry(String id, String keyword) => {
 
 void main() {
   test(
+    'fixed historical positions translate at the immutable file boundary',
+    () async {
+      const edition =
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const cardId = 'a1234567-0000-4000-8000-000000000001';
+      const bookId = 'a1234567-0000-4000-8000-000000000002';
+      const cardLocator = 'edition:$edition#character/$cardId';
+      const bookLocator = 'edition:$edition#worldbook/$bookId';
+      Future<Map<String, dynamic>> fixed(Object position) async =>
+          jsonDecode(
+                await resolveSnapshotJson(
+                  jsonEncode({
+                    'snapshot': {
+                      'schemaVersion': 1,
+                      'editionId': edition,
+                      'assets': [
+                        {
+                          'locator': cardLocator,
+                          'content': {'id': cardId, 'name': 'Ada'},
+                        },
+                        {
+                          'locator': bookLocator,
+                          'content': {
+                            'id': bookId,
+                            'entries': [
+                              {
+                                'uid': 'fixed',
+                                'keys': ['harbor'],
+                                'content': '  原文😀  ',
+                                'use_probability': false,
+                                'position': position,
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                    'request': {
+                      'assetLocators': [cardLocator, bookLocator],
+                      'probe': 'harbor',
+                    },
+                  }),
+                ),
+              )
+              as Map<String, dynamic>;
+      for (final position in [0, 'before_char', ' BeforeCharDefs ']) {
+        final output = await fixed(position);
+        expect(output['ok'], isTrue, reason: '$output');
+        final delivered = (output['result']['entries'] as List).single;
+        expect(delivered['content'], '  原文😀  ');
+        expect(delivered['uid'], 'fixed');
+        expect(delivered['book'], bookLocator);
+      }
+      final invalid = await fixed(8);
+      expect(invalid['ok'], isFalse);
+    },
+  );
+
+  test(
     'snapshot uses real message boundaries, book depth and explicit sources',
     () async {
       final entries = [
