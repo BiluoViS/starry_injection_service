@@ -6,7 +6,7 @@
 // substituting a default.
 
 import 'package:starry_injection_service/starry_injection_service.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 class FakeAssetSource implements InjectionAssetSource {
   FakeAssetSource({

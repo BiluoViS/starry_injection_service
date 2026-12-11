@@ -10,7 +10,7 @@
 // that a stale `enabled` is rejected rather than honored.
 
 import 'package:starry_injection_service/starry_injection_service.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_asset_source.dart';

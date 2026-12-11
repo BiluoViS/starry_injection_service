@@ -1,5 +1,6 @@
 import 'package:starry_domain_entities/starry_domain_entities.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_character_card_codec/starry_character_card_codec.dart'
+    show normalizeExternalWorldInfoPosition;
 
 import '../protocol/resolve_injections.dart';
 import 'injection_asset_source.dart';
@@ -177,6 +178,8 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
           ...entry,
           'id': 0,
           'uid': uid,
+          if (fixed)
+            'position': normalizeExternalWorldInfoPosition(entry['position']),
           if (!fixed) ...{
             'order': entry['entry_order'] ?? 0,
             'group': entry['group_name'] ?? '',
@@ -207,54 +210,15 @@ class CatalogSnapshotAssetSource implements LocatorInjectionAssetSource {
       updatedAt: _epoch,
       entries: [
         for (final model in models)
-          WorldbookEntry(
+          canonicalWorldbookEntryFromModel(
+            model: model,
             id: 'wi:$id:${model.uid}',
             worldbookId: id,
-            entryUid: model.uid,
-            comment: model.comment,
-            content: model.content,
-            keys: model.keys,
-            secondaryKeys: model.secondaryKeys,
-            enabled: model.enabled,
-            position: model.position,
-            role: model.role,
-            entryOrder: model.order,
-            depth: model.depth,
-            probability: model.probability,
-            useProbability: model.useProbability,
-            sticky: model.sticky,
-            cooldown: model.cooldown,
-            delay: model.delay,
-            selectiveLogic: model.selectiveLogic,
-            caseSensitive: model.caseSensitive,
-            matchWholeWords: model.matchWholeWords,
-            constant: model.constant,
-            selective: model.selective,
-            groupName: model.group,
-            groupWeight: model.groupWeight,
-            groupOverride: model.groupOverride,
-            useGroup: model.useGroup,
-            useGroupScoring: model.useGroupScoring,
-            preventRecursion: model.preventRecursion,
-            excludeRecursion: model.excludeRecursion,
-            delayUntilRecursion: model.delayUntilRecursion,
-            automationId: model.automationId,
-            addMemo: model.addMemo,
-            characterFilter: model.characterFilter ?? const {},
-            entryScanDepth: model.scanDepth,
             insertionOrder: model.insertionOrder,
-            budgetPriority: model.budgetPriority,
-            eligibility: model.eligibility,
-            unitProjections: model.unitProjections,
-            vectorizedValue: model.vectorized?.toString(),
-            displayIndex: model.displayIndex,
-            isFavorite: model.isFavorite,
-            extensions: {
-              ...model.extensions,
-              if (model.outletName.isNotEmpty) 'outletName': model.outletName,
-            },
             createdAt: _epoch,
             updatedAt: _epoch,
+            localUpdatedAt: _epoch,
+            syncState: 'synced',
           ),
       ],
     );

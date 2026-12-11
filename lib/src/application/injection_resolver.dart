@@ -13,6 +13,7 @@
 // `selectiveLogic` had no effect) — and fail-open hid the divergence.
 
 import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 import '../assets/injection_asset_source.dart';
 import '../protocol/resolve_injections.dart';

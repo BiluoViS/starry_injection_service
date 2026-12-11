@@ -31,7 +31,7 @@
 // future MCP retrieval path needs in order to honor session authorization
 // scope — on drafts there would have been nothing to check.
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 /// The canonical assets one resolve pass needs.
 class InjectionBinding {
