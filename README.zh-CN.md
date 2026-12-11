@@ -8,7 +8,8 @@
 
 ## 快速开始
 
-使用 Dart 3.9.2 或更新版本。克隆本仓库。依赖固定到 `pubspec.yaml` 中记录的 Git 提交。
+使用 Dart 3.9.2 或更新版本。将领域实体、编译器、编解码与本仓库放在同级目录，
+本地依赖使用 `pubspec.yaml` 声明的兄弟路径。
 
 在本仓库使用空绑定启动本地示例：
 
@@ -30,9 +31,9 @@ curl -H 'X-Starry-Api-Version: 1' -H 'Authorization: Bearer example-key' \
 
 文件和目录快照适配器保留群聊开场白、条件定义、条目资格、预算优先级和投射身份。缺少宿主可信访问状态时，条件世界书保持关闭。
 
-本地联调时，将依赖仓库克隆到同级目录，把 [`pubspec_overrides.yaml.example`](pubspec_overrides.yaml.example) 复制为 `pubspec_overrides.yaml`，再运行 `dart pub get`。覆盖文件不会提交到 Git。
-
-发布依赖变更时，按 compiler → entities → codec → service 的顺序发布，并将下游 Git ref 更新到已发布的依赖提交，最后更新插件的 `core-source.json`。
+本地联调运行 `dart pub get`。先发布领域实体，再发布编译器与编解码，最后发布服务。
+Git 分发清单及插件 `core-source.json` 必须固定真实已发布提交；
+本地构建不会自动更新发布引用。
 
 ## 许可证
 
