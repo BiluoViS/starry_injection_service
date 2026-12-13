@@ -1,6 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
+import '../ffi/prompt_compiler_ffi.dart';
 
 const maxPromptTextLength = 24000;
 const _maxMacroExpansions = 32768;
@@ -8,10 +9,9 @@ const _maxMacroExpansions = 32768;
 /// The DSH variable catalogue and resolver share this definition.
 class LocalPromptVariables {
   LocalPromptVariables(this.input) {
-    final clock = input['now'] is String
+    _clock = input['now'] is String
         ? DateTime.parse(input['now'] as String).toLocal()
         : DateTime.now();
-    service = MacroService(const MacroContext(), clock: FrozenClock(clock));
     final card = input['card'] as Map<String, dynamic>?;
     for (final field in _fields) {
       final value = card?[field.$1];
@@ -67,7 +67,7 @@ class LocalPromptVariables {
       );
     }
     for (final name in _time) {
-      add(name.$1, name.$2, '日期与时间', service.process('{{${name.$1}}}'));
+      add(name.$1, name.$2, '日期与时间', _ffiExpand('{{${name.$1}}}'));
     }
     add('newline', '插入换行', '工具', '\n', aliases: ['nl']);
     add('trim', '移除本宏标记', '工具', '');
@@ -100,7 +100,7 @@ class LocalPromptVariables {
   }
 
   final Map<String, dynamic> input;
-  late final MacroService service;
+  late final DateTime _clock;
   final entries = <Map<String, dynamic>>[];
   final values = <String, String>{};
   final aliases = <String, String>{};
@@ -239,7 +239,7 @@ class LocalPromptVariables {
       return expand(custom[read[1]] as String, {...stack, name}, depth + 1);
     }
     if (_function(body)) {
-      return service.process(
+      return _ffiExpand(
         '{{${body.toLowerCase().split('::').first}${body.contains('::') ? body.substring(body.indexOf('::')) : ''}}}',
       );
     }
@@ -298,6 +298,67 @@ class LocalPromptVariables {
       truth = left.isNotEmpty && left != '0' && left.toLowerCase() != 'false';
     }
     return negate ? !truth : truth;
+  }
+
+  String _ffiExpand(String macro) {
+    final result = PromptCompilerFfi.instance().call(
+      'starry_prompt_compiler_expand_macros',
+      <String, dynamic>{
+        'texts': <String>[macro],
+        'environment': _environment(),
+        'context': <String, dynamic>{},
+      },
+    );
+    final texts = result['texts'];
+    if (texts is! List || texts.isEmpty) {
+      throw const FormatException('macro expansion returned no text');
+    }
+    return '${texts.first}';
+  }
+
+  Map<String, dynamic> _environment() {
+    final clock = _clock;
+    String two(int value) => value.toString().padLeft(2, '0');
+    final hour = clock.hour % 12 == 0 ? 12 : clock.hour % 12;
+    return <String, dynamic>{
+      'time': <String, String>{
+        'time': '${two(clock.hour)}:${two(clock.minute)}',
+        'time_12h':
+            '${two(hour)}:${two(clock.minute)} ${clock.hour < 12 ? 'AM' : 'PM'}',
+        'date': '${clock.year}-${two(clock.month)}-${two(clock.day)}',
+        'date_local': '${clock.month}/${clock.day}/${clock.year}',
+        'weekday': const [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+          'Sunday',
+        ][clock.weekday - 1],
+        'day': '${clock.day}',
+        'month': const [
+          'January',
+          'February',
+          'March',
+          'April',
+          'May',
+          'June',
+          'July',
+          'August',
+          'September',
+          'October',
+          'November',
+          'December',
+        ][clock.month - 1],
+        'year': '${clock.year}',
+        'datetime':
+            '${clock.year}-${two(clock.month)}-${two(clock.day)} '
+            '${two(clock.hour)}:${two(clock.minute)}:${two(clock.second)}',
+        'iso_date': clock.toIso8601String(),
+      },
+      'random_seed': Random().nextInt(1 << 32),
+    };
   }
 
   bool _function(String body) {

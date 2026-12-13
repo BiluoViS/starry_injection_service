@@ -2,24 +2,22 @@
 
 Starry 的本地注入服务:`/v1/injections:resolve` 端点的**唯一实现**。
 回答"这一轮该注入什么",方式是把外部资产翻译成 Starry canonical
-(`starry_character_card_codec`),然后把选择、排序、预算准入委托给提示词核心
-(`starry_prompt_compiler`)。
+(`starry_character_card_codec`),然后把选择、排序、预算准入委托给 Rust
+提示词编译器（通过 `dart:ffi`）。
 
 Flutter app 通过 `injection_service_host.dart` 使用同一个服务类，
 只换 assetSource / healthSource / bindingsSource。
 不得在宿主重新实现 matcher；`matchWholeWords`、`caseSensitive`、
-`selectiveLogic` 的语义由提示词编译包负责。
+`selectiveLogic` 的语义由 Rust 编译器负责。
 
 ## 1. 架构边界
 
 **服务层不重新实现匹配、排序或裁剪。** 当前代码遵守了这条:
 
-- matching → `WorldInfoMatcher.findMatchingEntriesWithMetadata`。
-- 统一规划 → `PromptExecutionPlanner.buildDomainPlan`。
-- 冻结正文 → `DomainPromptCompiler.prepareCandidates`。
-- 宿主计费 → `PromptAdmissionBudget`；服务消费外部注入额度，不推断模型容量。
-- ordering + 预算准入 → `WorldInfoBudgetAdmissionService.admitCandidates`。
-- `_inInjectionOrder` 在准入之后只决定响应顺序；优先级由编译包统一判断。
+- matching → FFI `starry_prompt_compiler_match`（或聚合 `resolve`）。
+- flat candidate admission → FFI `starry_prompt_compiler_admit_flat`。
+- 响应顺序 → `_inInjectionOrder` 只按 `insertionOrder` 与源顺序整形。
+- 预算口径 → Dart 只计算 `(content.trim().length / 4).ceil() + 4`，准入在 Rust。
 
 ### 扁平注入宿主的明确策略
 

@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 
+import '../ffi/prompt_compiler_ffi.dart';
 import 'local_prompt_variables.dart';
 
 /// Keep role, order and position before deciding what the host can deliver.
@@ -117,23 +117,20 @@ String localPromptJson(Map<String, dynamic> input) {
   final texts = (input['texts'] as List).cast<String>();
   final rule = input['rule'] as Map<String, dynamic>?;
   if (rule != null) {
-    final service = RegexService();
     final pattern = '/${rule['pattern']}/${rule['flags']}';
-    if (service.getRegex(pattern) == null) {
-      throw const FormatException('invalid regex');
-    }
-    final epoch = DateTime.utc(1970);
-    final script = RegexScript(
-      id: 'dsh',
-      scriptName: 'dsh',
-      findRegex: pattern,
-      replaceString: rule['replacement'] as String,
-      placement: const [],
-      createdAt: epoch,
-      updatedAt: epoch,
+    final replacement = (rule['replacement'] as String).replaceAll(
+      RegExp(r'\{\{match\}\}', caseSensitive: false),
+      r'$0',
     );
-    final result = texts.map((text) => service.runRegexScript(script, text));
-    return _result(result, const []);
+    final result = PromptCompilerFfi.instance().call(
+      'starry_prompt_compiler_apply_regex',
+      <String, dynamic>{
+        'texts': texts,
+        'pattern': pattern,
+        'replacement': replacement,
+      },
+    );
+    return _result((result['texts'] as List).cast<String>(), const []);
   }
   final variables = LocalPromptVariables(input);
   return _result(

@@ -2,8 +2,9 @@
 ///
 /// Answers one question over HTTP: *what should be injected for this turn?*
 /// Assets are translated to Starry canonical by `starry_character_card_codec`,
-/// then all selection, ordering and budget admission is delegated to
-/// `starry_prompt_compiler`. This package adds no matching rules of its own.
+/// then all selection, ordering and budget admission is delegated to the Rust
+/// prompt compiler through `dart:ffi`. This package adds no matching rules of
+/// its own; the DSH local-prompt helpers are adapter code, not compiler rules.
 ///
 /// Layering:
 /// * `InjectionResolver` — business core; no HTTP, no filesystem.

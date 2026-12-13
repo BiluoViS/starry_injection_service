@@ -1,0 +1,31 @@
+name: ffi
+
+on:
+  push:
+    branches: [main, master, "refactor/rust-only-p4"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: BiluoViS/starry_prompt_compiler
+          path: starry_prompt_compiler
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: "3.9.2"
+      - name: Build compiler FFI
+        working-directory: starry_prompt_compiler
+        run: cargo build -p starry-prompt-compiler-ffi --release --locked
+      - name: Resolve
+        run: dart pub get
+      - name: Analyze
+        run: dart analyze
+      - name: Test
+        env:
+          STARRY_PROMPT_COMPILER_LIB: ${{ github.workspace }}/starry_prompt_compiler/target/release/libstarry_prompt_compiler_ffi.so
+        run: dart test

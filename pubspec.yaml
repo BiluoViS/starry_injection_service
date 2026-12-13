@@ -4,7 +4,7 @@ description: >-
   `/v1/injections:resolve` endpoint. Answers "what should be injected for this
   turn" by translating external assets to Starry canonical
   (starry_character_card_codec) and then delegating all selection, ordering and
-  budget admission to the prompt core (starry_prompt_compiler). The service
+  budget admission to the Rust prompt compiler through dart:ffi. The service
   layer never re-implements matching, sorting or trimming.
 version: 0.1.0-dev
 publish_to: none
@@ -13,13 +13,12 @@ environment:
   sdk: ^3.9.2
 
 dependencies:
+  ffi: ^2.1.0
   path: ^1.9.0
   starry_character_card_codec:
     path: ../starry_character_card_codec
   starry_domain_entities:
     path: ../starry_domain_entities
-  starry_prompt_compiler:
-    path: ../starry_prompt_compiler
 
 dev_dependencies:
   lints: ^5.1.1

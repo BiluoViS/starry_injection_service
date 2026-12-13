@@ -8,17 +8,26 @@ A local Dart service for chat applications. It returns character settings and ma
 
 ## Quick start
 
-Use Dart 3.9.2 or later. Clone entities, compiler and codec alongside this
-repository. Local dependencies use the sibling paths in `pubspec.yaml`.
-
-From this repository, start a local demo with an empty binding:
+Use Dart 3.9.2 or later and Rust 1.88 or later. The compiler is no longer a Dart
+package; build its C ABI and point the service at the shared library.
 
 ```sh
+# In ../starry_prompt_compiler
+cargo build -p starry-prompt-compiler-ffi --release --locked
+
+# In this repository
 dart pub get
+export STARRY_PROMPT_COMPILER_LIB=../starry_prompt_compiler/target/release/starry_prompt_compiler_ffi.dll
 binding_file="$(mktemp)"
 printf '{}\n' > "$binding_file"
 dart run bin/serve.dart --binding "$binding_file" --port 0 --api-key example-key
 ```
+
+Use the platform artifact: `starry_prompt_compiler_ffi.dll` on Windows,
+`libstarry_prompt_compiler_ffi.so` on Linux, or
+`libstarry_prompt_compiler_ffi.dylib` on macOS. `STARRY_PROMPT_COMPILER_LIB` is
+required unless the library is on the platform loader path. The service fails
+closed if the library is missing or rejects the request.
 
 In another terminal, replace `PORT` with the port printed by the service and check its status:
 

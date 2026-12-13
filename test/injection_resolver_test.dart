@@ -6,7 +6,6 @@
 // what is verified here is that the service *delegates* rather than reimplements
 // (the old Node mock's plain-substring matcher is exactly the drift this guards).
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_injection_service/starry_injection_service.dart';
 import 'package:test/test.dart';
@@ -212,43 +211,6 @@ void main() {
         expect(repeated.entries.single.book, result.entries.single.book);
       },
     );
-
-    test('runtime occurrence identity preserves canonical fields', () {
-      final canonical = testEntry(
-        uid: 'same',
-        keys: ['alpha'],
-        secondaryKeys: ['beta'],
-        selective: true,
-        selectiveLogic: 3,
-        insertionOrder: 19,
-        extensions: {
-          'targetingPolicy': {
-            'scanSources': ['scenario'],
-          },
-          'budgetPolicy': {'ignoreLimit': true},
-        },
-      );
-      final before = canonical.toJson();
-      final normal = WorldInfoEntry.fromCanonicalEntry(canonical);
-      final occurrence = WorldInfoEntry.fromCanonicalEntry(
-        canonical,
-        runtimeId: 'runtime-identity',
-      );
-      expect(occurrence.id, 'runtime-identity');
-      expect(normal.id, canonical.id);
-      expect(occurrence.worldbookId, normal.worldbookId);
-      expect(occurrence.content, normal.content);
-      expect(occurrence.keys, normal.keys);
-      expect(occurrence.secondaryKeys, normal.secondaryKeys);
-      expect(occurrence.selectiveLogic, normal.selectiveLogic);
-      expect(occurrence.insertionOrder, normal.insertionOrder);
-      expect(
-        occurrence.runtimePolicy.targeting.scanSources,
-        normal.runtimePolicy.targeting.scanSources,
-      );
-      expect(occurrence.ignoreBudget, normal.ignoreBudget);
-      expect(canonical.toJson(), before);
-    });
 
     test('constant entries inject with no matched key', () async {
       final resolver = InjectionResolver(
