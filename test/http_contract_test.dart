@@ -267,6 +267,54 @@ void main() {
     );
   });
 
+  group('core bridge', () {
+    test('localPreset resolves over POST /v1/core', () async {
+      final response = await send(
+        path: corePath,
+        body: <String, dynamic>{
+          'localPreset': <String, dynamic>{
+            'character': 'Aria',
+            'user': 'Reader',
+            'blocks': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'kind': 'description',
+                'role': 'system',
+                'text': 'A guide waits by the gate.',
+              },
+            ],
+          },
+        },
+      );
+
+      expect(response.status, 200);
+      expect(response.json!['ok'], true);
+      final result = response.json!['result'] as Map<String, dynamic>;
+      expect(result['messages'], hasLength(1));
+      expect(
+        (result['messages'] as List).single['text'],
+        'A guide waits by the gate.',
+      );
+    });
+
+    test('a rejected core payload stays a 200 error envelope', () async {
+      final response = await send(
+        path: corePath,
+        body: <String, dynamic>{'notACoreRequest': true},
+      );
+
+      expect(response.status, 200);
+      expect(response.json!['ok'], false);
+      expect((response.json!['error'] as Map)['kind'], 'invalid_input');
+    });
+
+    test('core is POST-only', () async {
+      final response = await send(method: 'GET', path: corePath, body: null);
+
+      expect(response.status, 405);
+      expect((response.json!['allow'] as String).trim(), 'POST');
+    });
+  });
+
   group('auth and version', () {
     test('missing version is 400', () async {
       final response = await send(version: null);

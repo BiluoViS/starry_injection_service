@@ -17,6 +17,7 @@ import 'dart:io';
 
 import '../application/injection_resolver.dart';
 import '../protocol/health.dart';
+import '../application/resolve_snapshot_json.dart';
 import '../protocol/resolve_injections.dart';
 import 'bindings_read_source.dart';
 import 'workspace_request_rewrite.dart';
@@ -24,6 +25,15 @@ import '../application/workspace_resolution.dart';
 
 /// The injection endpoint path.
 const String resolveInjectionsPath = '/v1/injections:resolve';
+
+/// The host-local core path.
+///
+/// Answers the same JSON boundary the DSH plugin used to reach through a
+/// bundled Dart-to-JS artifact: `{localPrompt}`, `{localPreset}` or
+/// `{snapshot, request, worldInfo}` in, one `{ok, result | error}` envelope
+/// out. Keeping it here means the plugin no longer ships or compiles Dart; it
+/// asks the running service, which already owns the assets and the resolver.
+const String corePath = '/v1/core';
 
 /// The read-only bindings view path.
 ///
@@ -351,6 +361,7 @@ class StarryLocalInjectionServer {
   Future<InjectionHttpResponse> _route(HttpRequest request) async {
     final path = request.uri.path;
     if (path != resolveInjectionsPath &&
+        path != corePath &&
         path != healthPath &&
         path != bindingsPath) {
       return const InjectionHttpResponse(404, <String, dynamic>{
@@ -364,7 +375,9 @@ class StarryLocalInjectionServer {
     // a caller trying to write, and answering it with anything except 405 --
     // including a friendly 200 that ignores the body -- would suggest the write
     // was accepted.
-    final expectedMethod = path == resolveInjectionsPath ? 'POST' : 'GET';
+    final expectedMethod = path == resolveInjectionsPath || path == corePath
+        ? 'POST'
+        : 'GET';
     if (request.method != expectedMethod) {
       return InjectionHttpResponse(405, <String, dynamic>{
         'error': 'method_not_allowed',
@@ -459,6 +472,15 @@ class StarryLocalInjectionServer {
         'error': 'bad_request',
         'message': 'body must be a JSON object',
       });
+    }
+
+    if (path == corePath) {
+      // The envelope carries its own ok/error, so a rejected snapshot is a 200
+      // with `ok:false`; a host distinguishes it the same way it did in-process.
+      final envelope =
+          jsonDecode(await resolveSnapshotJson(jsonEncode(decoded)))
+              as Map<String, dynamic>;
+      return InjectionHttpResponse(200, envelope);
     }
 
     return handleResolve(
