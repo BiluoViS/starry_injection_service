@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../starry_injection_core.dart';
+import '../ffi/prompt_compiler_ffi.dart';
 import 'local_prompt_json.dart';
 
 /// Stable JSON boundary shared by Dart VM verification and the JS worker.
@@ -86,6 +87,15 @@ Future<String> resolveSnapshotJson(String input) async {
             ),
     );
     return jsonEncode({'ok': true, 'result': result.toJson()});
+  } on PromptCompilerFfiException catch (error) {
+    return jsonEncode({
+      'ok': false,
+      'error': {
+        'kind': error.code,
+        'code': error.code,
+        'message': error.message,
+      },
+    });
   } on Object catch (error) {
     return jsonEncode({
       'ok': false,

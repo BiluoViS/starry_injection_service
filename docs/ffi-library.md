@@ -36,8 +36,20 @@ export STARRY_PROMPT_COMPILER_LIB=/opt/starry/lib/libstarry_prompt_compiler_ffi.
 
 ## 启动校验
 
-`PromptCompilerFfi.buildId()` 返回 `BUILD_ID`。服务启动时应记录该值，并与
-构建清单中的编译器 revision 对照；不匹配时拒绝启动或明确告警。
+`PromptCompilerFfi.ensureReady()` 在服务启动前校验动态库元数据。元数据必须同时
+包含有效的 `core_build_id`、`ffi_abi_version=1` 和
+`schema_digest=starry-prompt-compiler-ffi-v1`。服务启动时应记录 `core_build_id`，
+并与构建清单中的编译器 revision 对照。设置
+`STARRY_PROMPT_COMPILER_EXPECTED_BUILD_ID` 后还会强制要求构建 ID 完全一致，
+任何校验失败都会拒绝启动。
+
+命令行 carrier 使用 `--require-native` 开启这个启动门禁。Flutter app 的
+`InjectionServiceHost` 默认在启动阶段执行同一个校验。没有 Rust 动态库时，CLI
+返回退出码 70；没有启用该选项的开发 carrier 仍可运行协议和故障注入测试。
+
+`/v1/core`、`/v1/injections:resolve` 和 bindings 请求的最大 UTF-8 请求体为
+32 MiB。服务在读取前检查 `Content-Length`，流式读取也会在超过上限时停止，
+并返回 413。调用方应在发送前使用相同的字节上限。
 
 ## 故障
 

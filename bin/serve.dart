@@ -30,12 +30,12 @@ Future<int> main(List<String> args) async {
   } on ArgumentError catch (error) {
     stderr.writeln('argument error: ${error.message}');
     stderr.writeln(Options.usage);
-    return 64;
+    return _finish(64);
   }
 
   if (options.help) {
     stdout.writeln(Options.usage);
-    return 0;
+    return _finish(0);
   }
 
   final discovery = EndpointDiscoveryFile(path: options.discoveryPath);
@@ -57,10 +57,10 @@ Future<int> main(List<String> args) async {
     );
   } on FileSystemException catch (error) {
     stderr.writeln('cannot read binding file: ${error.path}');
-    return 66;
+    return _finish(66);
   } on FormatException catch (error) {
     stderr.writeln('invalid binding file: ${error.message}');
-    return 65;
+    return _finish(65);
   }
 
   // Workspace-form requests need a bindings view. The carrier has no database,
@@ -75,10 +75,10 @@ Future<int> main(List<String> args) async {
       );
     } on FileSystemException catch (error) {
       stderr.writeln('cannot read bindings file: ${error.path}');
-      return 66;
+      return _finish(66);
     } on FormatException catch (error) {
       stderr.writeln('invalid bindings file: ${error.message}');
-      return 65;
+      return _finish(65);
     }
   }
   final server = StarryLocalInjectionServer(
@@ -87,12 +87,18 @@ Future<int> main(List<String> args) async {
     port: options.port,
     healthSource: _BindingHealthSource(assetSource),
     bindingsSource: bindingsSource,
+    nativeReadiness: options.requireNative
+        ? () => PromptCompilerFfi.instance().ensureReady()
+        : null,
     interceptor: options.buildInterceptor(),
     logger: stderr.writeln,
   );
 
   try {
     await server.start();
+  } on PromptCompilerFfiException catch (error) {
+    stderr.writeln('native compiler unavailable: ${error.code}');
+    return _finish(70);
   } on SocketException catch (error) {
     // Never take over a port that is already serving: another instance (or an
     // unrelated process) owns it, and stealing it would silently split traffic.
@@ -101,7 +107,7 @@ Future<int> main(List<String> args) async {
       '(${error.osError?.message ?? 'unavailable'}); '
       'another instance may already be running',
     );
-    return 69;
+    return _finish(69);
   }
 
   // Publish only after a successful bind, so a failed start never leaves hosts
@@ -132,7 +138,19 @@ Future<int> main(List<String> args) async {
   }
 
   await done.future;
-  return 0;
+  return _finish(0);
+}
+
+int _finish(int code) {
+  // The test suite imports [main] and asserts its returned code. The Dart
+  // runner does not propagate a Future<int> return value to the process, so
+  // the standalone carrier sets the process exit code explicitly while the
+  // imported test entry point remains side-effect free.
+  final script = Platform.script.toFilePath();
+  if (script.endsWith('${Platform.pathSeparator}serve.dart')) {
+    exitCode = code;
+  }
+  return code;
 }
 
 /// Response distortions used to drive a host's failure classification.
@@ -175,6 +193,7 @@ class Options {
     required this.publishDiscovery,
     required this.fault,
     required this.delayMs,
+    this.requireNative = false,
     this.apiKey,
     this.discoveryPath,
     this.help = false,
@@ -195,6 +214,7 @@ Usage: dart run bin/serve.dart [options]
                               file; opt in only when running without the app.
   --fault=<mode>              none|fail400|fail401|fail404|fail500|malformed200
   --delay-ms <n>              Delay each response by n ms (host timeout tests)
+  --require-native             Fail startup when the Rust compiler is unavailable
   -h, --help                  Show this message
 ''';
 
@@ -209,6 +229,7 @@ Usage: dart run bin/serve.dart [options]
   final bool publishDiscovery;
   final FaultMode fault;
   final int delayMs;
+  final bool requireNative;
   final String? apiKey;
   final String? discoveryPath;
   final bool help;
@@ -225,6 +246,7 @@ Usage: dart run bin/serve.dart [options]
     var publishDiscovery = false;
     var fault = FaultMode.none;
     var delayMs = 0;
+    var requireNative = false;
     String? apiKey;
     String? discoveryPath;
     var help = false;
@@ -254,6 +276,8 @@ Usage: dart run bin/serve.dart [options]
           discoveryPath = next(arg);
         case '--delay-ms':
           delayMs = _parseInt(arg, next(arg));
+        case '--require-native':
+          requireNative = true;
         default:
           if (arg.startsWith('--publish-discovery=')) {
             publishDiscovery = _parseBool(arg, arg.split('=').last);
@@ -276,6 +300,7 @@ Usage: dart run bin/serve.dart [options]
       publishDiscovery: publishDiscovery,
       fault: fault,
       delayMs: delayMs,
+      requireNative: requireNative,
       apiKey: apiKey,
       discoveryPath: discoveryPath,
       help: help,

@@ -25,7 +25,15 @@ class PromptCompilerFfi {
   static PromptCompilerFfi? _instance;
 
   static PromptCompilerFfi instance() {
-    return _instance ??= PromptCompilerFfi._(_openLibrary());
+    if (_instance != null) return _instance!;
+    try {
+      return _instance = PromptCompilerFfi._(_openLibrary());
+    } on Object catch (error) {
+      throw PromptCompilerFfiException(
+        'native_unavailable',
+        'The local Rust prompt compiler could not be loaded (${error.runtimeType}).',
+      );
+    }
   }
 
   final DynamicLibrary _library;
@@ -49,10 +57,66 @@ class PromptCompilerFfi {
           'starry_prompt_compiler_build_id',
         );
     final pointer = function();
+    if (pointer.address == 0) {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'The native compiler returned no build id.',
+      );
+    }
     try {
       return pointer.toDartString();
     } finally {
       _free(pointer);
+    }
+  }
+
+  Map<String, dynamic> metadata() {
+    final function = _library
+        .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
+          'starry_prompt_compiler_metadata',
+        );
+    final pointer = function();
+    if (pointer.address == 0) {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'The native compiler returned no metadata.',
+      );
+    }
+    try {
+      final value = jsonDecode(pointer.toDartString());
+      if (value is! Map<String, dynamic>) {
+        throw const PromptCompilerFfiException(
+          'invalid_response',
+          'Native compiler metadata is not an object.',
+        );
+      }
+      return value;
+    } finally {
+      _free(pointer);
+    }
+  }
+
+  void ensureReady({String? expectedBuildId}) {
+    final value = metadata();
+    if (value['ffi_abi_version'] != '1' ||
+        value['schema_digest'] != 'starry-prompt-compiler-ffi-v1' ||
+        value['core_build_id'] is! String ||
+        (value['core_build_id'] as String).isEmpty) {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'Native compiler metadata is incompatible.',
+      );
+    }
+    final expected =
+        expectedBuildId ??
+        Platform.environment['STARRY_PROMPT_COMPILER_EXPECTED_BUILD_ID'];
+    if (expected != null &&
+        expected.trim().isNotEmpty &&
+        value['core_build_id'] != expected.trim()) {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'Native compiler build does not match the service.',
+      );
     }
   }
 
@@ -80,22 +144,31 @@ class PromptCompilerFfi {
     final requestPointer = jsonEncode(request).toNativeUtf8();
     try {
       final responsePointer = function(requestPointer);
-      final response = jsonDecode(responsePointer.toDartString());
-      _free(responsePointer);
-      if (response is! Map<String, dynamic>) {
+      if (responsePointer.address == 0) {
         throw const PromptCompilerFfiException(
-          'invalid_response',
-          'native compiler returned a non-object response',
+          'native_unavailable',
+          'Native compiler returned no response.',
         );
       }
-      if (response['ok'] != true) {
-        final error = response['error'];
-        throw PromptCompilerFfiException(
-          error is Map ? '${error['code']}' : 'unknown',
-          error is Map ? '${error['message']}' : 'native compiler failed',
-        );
+      try {
+        final response = jsonDecode(responsePointer.toDartString());
+        if (response is! Map<String, dynamic>) {
+          throw const PromptCompilerFfiException(
+            'invalid_response',
+            'native compiler returned a non-object response',
+          );
+        }
+        if (response['ok'] != true) {
+          final error = response['error'];
+          throw PromptCompilerFfiException(
+            error is Map ? '${error['code']}' : 'unknown',
+            error is Map ? '${error['message']}' : 'native compiler failed',
+          );
+        }
+        return response['result'];
+      } finally {
+        _free(responsePointer);
       }
-      return response['result'];
     } finally {
       malloc.free(requestPointer);
     }

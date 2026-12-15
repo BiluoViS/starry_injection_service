@@ -48,7 +48,9 @@ const String bindingsPath = '/v1/bindings';
 const String starryApiVersion = '1';
 
 /// Largest request body accepted, so a runaway caller cannot exhaust memory.
-const int maxRequestBodyBytes = 1 << 20;
+/// Largest snapshot body accepted by `/v1/core`. The DSH and Workspace Host
+/// clients enforce the same UTF-8 byte limit before sending.
+const int maxRequestBodyBytes = 32 << 20;
 
 /// A status code plus JSON body, ready to write.
 class InjectionHttpResponse {
@@ -181,6 +183,7 @@ class StarryLocalInjectionServer {
     InjectionHealthSource? healthSource,
     BindingsReadSource? bindingsSource,
     this.assetProbe,
+    this.nativeReadiness,
     void Function(String message)? logger,
   }) : healthSource = healthSource ?? const _AlwaysReadyHealthSource(),
        bindingsSource = bindingsSource ?? const EmptyBindingsReadSource(),
@@ -214,6 +217,13 @@ class StarryLocalInjectionServer {
   /// loading -- the same outcome, discovered one step later.
   final WorkspaceAssetProbe? assetProbe;
 
+  /// Optional startup gate for carriers that require the Rust compiler.
+  ///
+  /// Library-level protocol tests may omit this gate and exercise HTTP with a
+  /// fake resolver. Production carriers pass the native compiler readiness
+  /// check so health cannot point at a service that cannot execute core work.
+  final void Function()? nativeReadiness;
+
   final void Function(String message) _log;
 
   HttpServer? _server;
@@ -225,6 +235,7 @@ class StarryLocalInjectionServer {
 
   Future<void> start() async {
     if (_server != null) return;
+    nativeReadiness?.call();
     // InternetAddress.loopbackIPv4 only: this service must never be reachable
     // off-box, and binding "any" would expose a user's cards to the network.
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);

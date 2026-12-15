@@ -28,6 +28,7 @@ export 'src/application/injection_resolver.dart';
 export 'src/application/workspace_path.dart';
 export 'src/application/workspace_resolution.dart';
 export 'src/assets/injection_asset_source.dart';
+export 'src/ffi/prompt_compiler_ffi.dart';
 export 'src/protocol/health.dart';
 export 'src/protocol/resolve_injections.dart';
 export 'src/render/card_system_text_renderer.dart';

@@ -22,6 +22,10 @@ class PromptCompilerFfi {
 
   String buildId() => _unsupported();
 
+  Map<String, dynamic> metadata() => _unsupported();
+
+  void ensureReady({String? expectedBuildId}) => _unsupported();
+
   Map<String, dynamic> call(String functionName, Object request) =>
       _unsupported();
 
