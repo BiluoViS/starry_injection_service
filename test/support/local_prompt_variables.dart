@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
-import '../ffi/prompt_compiler_ffi.dart';
+import 'package:starry_injection_service/src/ffi/prompt_compiler_ffi.dart';
 
 const maxPromptTextLength = 24000;
 const _maxMacroExpansions = 32768;
@@ -492,3 +492,52 @@ const _functions = <(String, String, String)>[
   ('uuid', '随机 UUID', '每次展开生成新的 UUID。'),
   ('if::条件::成立::不成立', '条件文本', '支持字段、嵌套宏、文本真值、==、!= 与 !；只展开命中的分支。'),
 ];
+
+// Retained only to replay the original variable catalogue fixtures.
+Future<String> replayVariableFixture(String payload) async {
+  try {
+    final input =
+        (jsonDecode(payload) as Map)['localPrompt'] as Map<String, dynamic>;
+    final texts = (input['texts'] as List).cast<String>();
+    return expandVariableFixture(input, texts);
+  } on FormatException {
+    return jsonEncode({
+      'ok': false,
+      'error': {'kind': 'invalid_input'},
+    });
+  }
+}
+
+String expandVariableFixture(Map<String, dynamic> input, List<String> texts) {
+  final variables = LocalPromptVariables(input);
+  return _result(
+    texts.map(variables.expand),
+    variables.warnings,
+    input['catalogue'] == true ? variables.catalogue : null,
+  );
+}
+
+String _result(
+  Iterable<String> texts,
+  Iterable<String> warnings, [
+  List<Map<String, dynamic>> Function()? buildCatalogue,
+]) {
+  final output = <String>[];
+  var length = 0;
+  for (final text in texts) {
+    length += text.length;
+    if (text.length > maxPromptTextLength || length > 96000) {
+      throw const FormatException('prompt output exceeds limit');
+    }
+    output.add(text);
+  }
+  final catalogue = buildCatalogue?.call();
+  return jsonEncode({
+    'ok': true,
+    'result': {
+      'texts': output,
+      'warnings': warnings.toList(),
+      if (catalogue != null) 'variables': catalogue,
+    },
+  });
+}

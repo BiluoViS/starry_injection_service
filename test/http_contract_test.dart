@@ -268,33 +268,83 @@ void main() {
   });
 
   group('core bridge', () {
-    test('localPreset resolves over POST /v1/core', () async {
-      final response = await send(
-        path: corePath,
-        body: <String, dynamic>{
-          'localPreset': <String, dynamic>{
-            'character': 'Aria',
-            'user': 'Reader',
-            'blocks': <Map<String, dynamic>>[
-              <String, dynamic>{
-                'kind': 'description',
-                'role': 'system',
-                'text': 'A guide waits by the gate.',
-              },
-            ],
+    test(
+      'a missing native compiler maps to 503 native_unavailable without body leaks',
+      () async {
+        final logs = <String>[];
+        final unavailable = StarryLocalInjectionServer(
+          resolver: InjectionResolver(assetSource: FakeAssetSource()),
+          apiKey: apiKey,
+          port: 0,
+          logger: logs.add,
+          // resolveSnapshotJson catches the FFI exception and returns this
+          // envelope instead of throwing across the HTTP boundary.
+          coreSnapshotResolver: (input) async => jsonEncode({
+            'ok': false,
+            'error': {
+              'kind': 'native_unavailable',
+              'code': 'native_unavailable',
+              'message': 'private absolute path C:/secret',
+            },
+          }),
+        );
+        await unavailable.start();
+        addTearDown(unavailable.stop);
+        final request = await client.postUrl(
+          Uri.parse('http://127.0.0.1:${unavailable.boundPort}$corePath'),
+        );
+        request.headers.set('X-Starry-Api-Version', starryApiVersion);
+        request.headers.set('Authorization', 'Bearer $apiKey');
+        request.headers.contentType = ContentType.json;
+        request.write(
+          jsonEncode(<String, dynamic>{'snapshot': <String, dynamic>{}}),
+        );
+        final response = await request.close();
+        final text = await utf8.decoder.bind(response).join();
+        expect(response.statusCode, 503);
+        expect(jsonDecode(text), {'error': 'native_unavailable'});
+        expect(logs.single, contains('status=503'));
+        expect(logs.single, contains('error=native_unavailable'));
+        expect(logs.single, isNot(contains('secret')));
+      },
+    );
+    test(
+      'the real snapshot resolver reports an unavailable compiler',
+      () async {
+        final temp = Directory.systemTemp.createTempSync('starry-core-no-ffi-');
+        addTearDown(() => temp.deleteSync(recursive: true));
+        final result = await Process.run(
+          Platform.resolvedExecutable,
+          [
+            '--packages=.dart_tool/package_config.json',
+            'test/support/core_missing_native_probe.dart',
+          ],
+          environment: {
+            'STARRY_PROMPT_COMPILER_LIB':
+                '${temp.path}${Platform.pathSeparator}not-found-compiler',
           },
-        },
-      );
+        );
+        expect(
+          result.exitCode,
+          0,
+          reason: '${result.stdout}\n${result.stderr}',
+        );
+      },
+    );
 
-      expect(response.status, 200);
-      expect(response.json!['ok'], true);
-      final result = response.json!['result'] as Map<String, dynamic>;
-      expect(result['messages'], hasLength(1));
-      expect(
-        (result['messages'] as List).single['text'],
-        'A guide waits by the gate.',
-      );
-    });
+    for (final operation in ['localPreset', 'localPrompt']) {
+      test('snapshot bridge rejects $operation', () async {
+        final response = await send(
+          path: corePath,
+          body: {
+            operation: {'texts': <String>[], 'blocks': <Object>[]},
+          },
+        );
+        expect(response.status, 200);
+        expect(response.json!['ok'], false);
+        expect((response.json!['error'] as Map)['kind'], 'invalid_input');
+      });
+    }
 
     test('a rejected core payload stays a 200 error envelope', () async {
       final response = await send(
@@ -394,6 +444,59 @@ void main() {
       );
       expect(response.status, 413);
     });
+
+    test(
+      'the 32 MiB envelope limit covers Content-Length and chunked bodies',
+      () async {
+        Future<int> postSpaces({
+          required int length,
+          required bool contentLength,
+        }) async {
+          final uri = Uri.parse(
+            'http://127.0.0.1:${server.boundPort}$corePath',
+          );
+          final request = await client.postUrl(uri);
+          request.headers.set('X-Starry-Api-Version', starryApiVersion);
+          request.headers.set('Authorization', 'Bearer $apiKey');
+          request.headers.contentType = ContentType.json;
+          request.contentLength = contentLength ? length : -1;
+          const chunk = 1 << 20;
+          var remaining = length;
+          while (remaining > 0) {
+            final size = remaining < chunk ? remaining : chunk;
+            request.add(List<int>.filled(size, 0x20));
+            remaining -= size;
+          }
+          final response = await request.close();
+          await response.drain<void>();
+          return response.statusCode;
+        }
+
+        expect(
+          await postSpaces(length: maxRequestBodyBytes, contentLength: true),
+          400,
+        );
+        expect(
+          await postSpaces(
+            length: maxRequestBodyBytes + 1,
+            contentLength: true,
+          ),
+          413,
+        );
+        expect(
+          await postSpaces(length: maxRequestBodyBytes, contentLength: false),
+          400,
+        );
+        expect(
+          await postSpaces(
+            length: maxRequestBodyBytes + 1,
+            contentLength: false,
+          ),
+          413,
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
 
     test('a missing Content-Type is 400', () async {
       // A caller that does not declare JSON is speaking a different protocol;

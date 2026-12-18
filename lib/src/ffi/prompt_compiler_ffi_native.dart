@@ -3,6 +3,11 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:path/path.dart' as p;
+
+import 'prompt_compiler_ffi_contract.dart';
+
+export 'prompt_compiler_ffi_contract.dart';
 
 /// Thrown when the native compiler library cannot be loaded or returns an error.
 class PromptCompilerFfiException implements Exception {
@@ -24,8 +29,53 @@ class PromptCompilerFfi {
 
   static PromptCompilerFfi? _instance;
 
+  static bool _releaseBindingRequested = false;
+  String? _releaseBuildId;
+
+  /// Only the release host calls this after independently validating the
+  /// installed library's path, architecture and bytes. Never fall back to
+  /// environment lookup after a failed binding or a pre-existing instance.
+  static PromptCompilerFfi bindVerifiedRelease({
+    required String absolutePath,
+    required String expectedBuildId,
+  }) {
+    if (_releaseBindingRequested || _instance != null) {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'Compiler binding was already initialized.',
+      );
+    }
+    _releaseBindingRequested = true;
+    try {
+      if (!p.isAbsolute(absolutePath) ||
+          !RegExp(r'^[0-9a-f]{16}$').hasMatch(expectedBuildId)) {
+        throw const FormatException('Invalid release identity');
+      }
+      final binding = PromptCompilerFfi._(DynamicLibrary.open(absolutePath))
+        .._releaseBuildId = expectedBuildId
+        ..ensureReady(fixedEdition: true);
+      return _instance = binding;
+    } on Object {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'The verified compiler is unavailable.',
+      );
+    }
+  }
+
   static PromptCompilerFfi instance() {
     if (_instance != null) return _instance!;
+    // Each AOT isolate has its own statics. A second isolate must not
+    // silently fall back to the development search path in a pinned build.
+    if (_releaseBindingRequested ||
+        const bool.hasEnvironment(
+          'STARRY_WORKSPACE_COMPILER_FFI_MANIFEST_SHA256',
+        )) {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'Release compiler binding failed.',
+      );
+    }
     try {
       return _instance = PromptCompilerFfi._(_openLibrary());
     } on Object catch (error) {
@@ -83,7 +133,15 @@ class PromptCompilerFfi {
       );
     }
     try {
-      final value = jsonDecode(pointer.toDartString());
+      final Object? value;
+      try {
+        value = jsonDecode(pointer.toDartString());
+      } on FormatException {
+        throw const PromptCompilerFfiException(
+          'invalid_response',
+          'Native compiler metadata is not JSON.',
+        );
+      }
       if (value is! Map<String, dynamic>) {
         throw const PromptCompilerFfiException(
           'invalid_response',
@@ -96,26 +154,53 @@ class PromptCompilerFfi {
     }
   }
 
-  void ensureReady({String? expectedBuildId}) {
-    final value = metadata();
-    if (value['ffi_abi_version'] != '1' ||
-        value['schema_digest'] != 'starry-prompt-compiler-ffi-v1' ||
-        value['core_build_id'] is! String ||
-        (value['core_build_id'] as String).isEmpty) {
+  void ensureReady({String? expectedBuildId, bool fixedEdition = false}) {
+    try {
+      final requiredSymbols = fixedEdition
+          ? promptCompilerFfiFixedEditionSymbols
+          : promptCompilerFfiRequiredSymbols;
+      for (final symbol in requiredSymbols) {
+        if (!_library.providesSymbol(symbol)) {
+          throw const PromptCompilerFfiException(
+            'native_unavailable',
+            'Native compiler is missing a required export.',
+          );
+        }
+      }
+      final value = metadata();
+      if (value['ffi_abi_version'] != promptCompilerFfiAbiVersion ||
+          value['schema_digest'] != promptCompilerFfiSchemaDigest ||
+          value['core_build_id'] is! String ||
+          (value['core_build_id'] as String).isEmpty) {
+        throw const PromptCompilerFfiException(
+          'native_unavailable',
+          'Native compiler metadata is incompatible.',
+        );
+      }
+      if (value['core_build_id'] != buildId()) {
+        throw const PromptCompilerFfiException(
+          'native_unavailable',
+          'Native compiler identity exports disagree.',
+        );
+      }
+      final expected =
+          _releaseBuildId ??
+          expectedBuildId ??
+          Platform.environment['STARRY_PROMPT_COMPILER_EXPECTED_BUILD_ID'];
+      if (expected != null &&
+          expected.trim().isNotEmpty &&
+          value['core_build_id'] != expected.trim()) {
+        throw const PromptCompilerFfiException(
+          'native_unavailable',
+          'Native compiler build does not match the service.',
+        );
+      }
+    } on PromptCompilerFfiException {
+      rethrow;
+    } on Object {
       throw const PromptCompilerFfiException(
         'native_unavailable',
-        'Native compiler metadata is incompatible.',
-      );
-    }
-    final expected =
-        expectedBuildId ??
-        Platform.environment['STARRY_PROMPT_COMPILER_EXPECTED_BUILD_ID'];
-    if (expected != null &&
-        expected.trim().isNotEmpty &&
-        value['core_build_id'] != expected.trim()) {
-      throw const PromptCompilerFfiException(
-        'native_unavailable',
-        'Native compiler build does not match the service.',
+        'Native compiler metadata is unavailable.',
       );
     }
   }
@@ -136,11 +221,19 @@ class PromptCompilerFfi {
   /// `starry_prompt_compiler_match` returns a JSON array; compile/prepare/admit
   /// return objects. Keeping one envelope avoids a second native ABI.
   Object? callAny(String functionName, Object request) {
-    final function = _library
-        .lookupFunction<
-          Pointer<Utf8> Function(Pointer<Utf8>),
-          Pointer<Utf8> Function(Pointer<Utf8>)
-        >(functionName);
+    final Pointer<Utf8> Function(Pointer<Utf8>) function;
+    try {
+      function = _library
+          .lookupFunction<
+            Pointer<Utf8> Function(Pointer<Utf8>),
+            Pointer<Utf8> Function(Pointer<Utf8>)
+          >(functionName);
+    } on Object {
+      throw const PromptCompilerFfiException(
+        'native_unavailable',
+        'Native compiler export is unavailable.',
+      );
+    }
     final requestPointer = jsonEncode(request).toNativeUtf8();
     try {
       final responsePointer = function(requestPointer);
@@ -151,7 +244,15 @@ class PromptCompilerFfi {
         );
       }
       try {
-        final response = jsonDecode(responsePointer.toDartString());
+        final Object? response;
+        try {
+          response = jsonDecode(responsePointer.toDartString());
+        } on FormatException {
+          throw const PromptCompilerFfiException(
+            'invalid_response',
+            'native compiler returned invalid JSON',
+          );
+        }
         if (response is! Map<String, dynamic>) {
           throw const PromptCompilerFfiException(
             'invalid_response',

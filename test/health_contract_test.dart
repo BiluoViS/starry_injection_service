@@ -230,6 +230,29 @@ void main() {
       expect(response.status, 200);
       expect(response.json!['status'], 'ready');
     });
+
+    test('native readiness failure prevents the server from binding', () async {
+      final server = StarryLocalInjectionServer(
+        resolver: InjectionResolver(assetSource: FakeAssetSource()),
+        apiKey: apiKey,
+        port: 0,
+        nativeReadiness: () => throw const PromptCompilerFfiException(
+          'native_unavailable',
+          'missing compiler',
+        ),
+      );
+      await expectLater(
+        server.start(),
+        throwsA(
+          isA<PromptCompilerFfiException>().having(
+            (error) => error.code,
+            'code',
+            'native_unavailable',
+          ),
+        ),
+      );
+      expect(server.isRunning, isFalse);
+    });
   });
 
   group('resolve while signed out', () {

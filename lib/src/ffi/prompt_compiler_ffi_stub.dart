@@ -1,3 +1,5 @@
+export 'prompt_compiler_ffi_contract.dart';
+
 /// Thrown when the native compiler library cannot be used on this platform.
 class PromptCompilerFfiException implements Exception {
   const PromptCompilerFfiException(this.code, this.message);
@@ -20,11 +22,17 @@ class PromptCompilerFfi {
 
   static PromptCompilerFfi instance() => _instance;
 
+  static PromptCompilerFfi bindVerifiedRelease({
+    required String absolutePath,
+    required String expectedBuildId,
+  }) => _instance._unsupported();
+
   String buildId() => _unsupported();
 
   Map<String, dynamic> metadata() => _unsupported();
 
-  void ensureReady({String? expectedBuildId}) => _unsupported();
+  void ensureReady({String? expectedBuildId, bool fixedEdition = false}) =>
+      _unsupported();
 
   Map<String, dynamic> call(String functionName, Object request) =>
       _unsupported();

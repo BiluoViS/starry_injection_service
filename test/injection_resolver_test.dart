@@ -160,6 +160,37 @@ void main() {
       });
     }
 
+    test('flat resolve honors the book allow_entry_cascade switch', () async {
+      List<WorldbookEntry> entries() => [
+        testEntry(
+          uid: 'direct',
+          keys: const ['alpha'],
+          content: 'cascade-beta',
+        ),
+        testEntry(uid: 'cascade', keys: const ['beta'], content: 'second'),
+      ];
+      FakeAssetSource source({required bool allow}) => FakeAssetSource(
+        books: {
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            recursiveScanning: true,
+            maxRecursionDepth: 2,
+            allowEntryCascade: allow,
+            entries: entries(),
+          ),
+        },
+      );
+      final enabled = await InjectionResolver(
+        assetSource: source(allow: true),
+      ).resolve(request(probe: 'alpha'));
+      expect(enabled.entries.map((entry) => entry.uid), ['direct', 'cascade']);
+      final disabled = await InjectionResolver(
+        assetSource: source(allow: false),
+      ).resolve(request(probe: 'alpha'));
+      expect(disabled.entries.map((entry) => entry.uid), ['direct']);
+    });
+
     test(
       'library-qualified runtime identity gives deterministic recall tie-break',
       () async {
@@ -1279,6 +1310,58 @@ void main() {
           expect(result.entries.single.content, text);
         }
       }
+    });
+
+    test('equal ranks use unit ID for admission, not response order', () async {
+      // Both optional entries cost five under the service allowance. The
+      // authored order is deliberately opposite to wi:book:a < wi:book:z.
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: {
+            'book': testBook(
+              id: 'book',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: 'z',
+                  constant: true,
+                  comment: 'World Info',
+                  content: 'AAAA',
+                ),
+                testEntry(
+                  uid: 'a',
+                  constant: true,
+                  comment: 'World Info',
+                  content: 'BBBB',
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+
+      Future<ResolveInjectionsResult> resolve(int allowance) =>
+          resolver.resolve(
+            request(
+              books: ['book'],
+              budget: ResolveInjectionsBudget(
+                contextWindow: allowance,
+                currentEstimate: 0,
+                injectRatio: 1,
+              ),
+            ),
+          );
+
+      expect((await resolve(4)).entries, isEmpty);
+      final tight = await resolve(5);
+      expect(tight.entries.map((e) => [e.book, e.uid, e.content]), [
+        ['book', 'a', 'BBBB'],
+      ]);
+      final wide = await resolve(10);
+      expect(wide.entries.map((e) => [e.book, e.uid, e.content]), [
+        ['book', 'z', 'AAAA'],
+        ['book', 'a', 'BBBB'],
+      ]);
     });
 
     test('equal entry UIDs in different books retain both sources', () async {

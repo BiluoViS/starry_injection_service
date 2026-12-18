@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../application/injection_resolver.dart';
+import '../ffi/prompt_compiler_ffi.dart';
 import '../protocol/health.dart';
 import '../application/resolve_snapshot_json.dart';
 import '../protocol/resolve_injections.dart';
@@ -26,13 +27,7 @@ import '../application/workspace_resolution.dart';
 /// The injection endpoint path.
 const String resolveInjectionsPath = '/v1/injections:resolve';
 
-/// The host-local core path.
-///
-/// Answers the same JSON boundary the DSH plugin used to reach through a
-/// bundled Dart-to-JS artifact: `{localPrompt}`, `{localPreset}` or
-/// `{snapshot, request, worldInfo}` in, one `{ok, result | error}` envelope
-/// out. Keeping it here means the plugin no longer ships or compiles Dart; it
-/// asks the running service, which already owns the assets and the resolver.
+/// Local snapshot resolution accepts snapshot, request and optional worldInfo.
 const String corePath = '/v1/core';
 
 /// The read-only bindings view path.
@@ -184,6 +179,7 @@ class StarryLocalInjectionServer {
     BindingsReadSource? bindingsSource,
     this.assetProbe,
     this.nativeReadiness,
+    this.coreSnapshotResolver,
     void Function(String message)? logger,
   }) : healthSource = healthSource ?? const _AlwaysReadyHealthSource(),
        bindingsSource = bindingsSource ?? const EmptyBindingsReadSource(),
@@ -223,6 +219,12 @@ class StarryLocalInjectionServer {
   /// fake resolver. Production carriers pass the native compiler readiness
   /// check so health cannot point at a service that cannot execute core work.
   final void Function()? nativeReadiness;
+
+  /// Snapshot bridge used by `POST /v1/core`; defaults to the native compiler.
+  ///
+  /// Tests inject a failing resolver to exercise the error mapping without
+  /// unloading the process-wide compiler singleton.
+  final Future<String> Function(String input)? coreSnapshotResolver;
 
   final void Function(String message) _log;
 
@@ -486,12 +488,30 @@ class StarryLocalInjectionServer {
     }
 
     if (path == corePath) {
-      // The envelope carries its own ok/error, so a rejected snapshot is a 200
-      // with `ok:false`; a host distinguishes it the same way it did in-process.
-      final envelope =
-          jsonDecode(await resolveSnapshotJson(jsonEncode(decoded)))
-              as Map<String, dynamic>;
-      return InjectionHttpResponse(200, envelope);
+      // Keep rejected snapshots in the normal envelope, but report a missing
+      // native compiler as a service failure without returning its details.
+      try {
+        final resolver = coreSnapshotResolver ?? resolveSnapshotJson;
+        final envelope =
+            jsonDecode(await resolver(jsonEncode(decoded)))
+                as Map<String, dynamic>;
+        final error = envelope['error'];
+        if (envelope['ok'] == false &&
+            error is Map &&
+            error['code'] == 'native_unavailable') {
+          return const InjectionHttpResponse(503, <String, dynamic>{
+            'error': 'native_unavailable',
+          });
+        }
+        return InjectionHttpResponse(200, envelope);
+      } on PromptCompilerFfiException catch (error) {
+        if (error.code == 'native_unavailable') {
+          return const InjectionHttpResponse(503, <String, dynamic>{
+            'error': 'native_unavailable',
+          });
+        }
+        rethrow;
+      }
     }
 
     return handleResolve(

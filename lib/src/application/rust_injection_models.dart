@@ -111,10 +111,11 @@ Map<String, dynamic> knowledgeBookJson(
     'scan_depth': book.scanDepth,
     'recursive_scanning': book.recursiveScanning,
     'max_recursion_depth': book.maxRecursionDepth,
-    // The injection endpoint is a cross-book view: a matched entry must be
-    // able to feed another bound book's recursion regardless of which book
-    // authored it. Per-entry `prevent_recursion` remains authoritative.
-    'allow_entry_cascade': true,
+    // The injection endpoint matches every bound book in one cross-book view.
+    // Whether an entry may feed cascade text is the book's own setting: an
+    // explicit false keeps direct hits and blocks their text from acting as a
+    // recursion clue. Per-entry `prevent_recursion` remains authoritative.
+    'allow_entry_cascade': book.allowEntryCascade,
     'entries': [
       for (final entry in entries) knowledgeEntryJson(entry, flat: flat),
     ],

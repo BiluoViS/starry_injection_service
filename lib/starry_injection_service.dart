@@ -25,6 +25,7 @@
 library;
 
 export 'src/application/injection_resolver.dart';
+export 'src/application/resolve_snapshot_json.dart' show resolveSnapshotJson;
 export 'src/application/workspace_path.dart';
 export 'src/application/workspace_resolution.dart';
 export 'src/assets/injection_asset_source.dart';
