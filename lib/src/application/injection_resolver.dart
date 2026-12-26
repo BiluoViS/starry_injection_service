@@ -12,32 +12,26 @@
 // (its matcher was plain substring, so `matchWholeWords`, `caseSensitive` and
 // `selectiveLogic` had no effect) — and fail-open hid the divergence.
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 import '../assets/injection_asset_source.dart';
+import '../ffi/prompt_compiler_ffi.dart';
 import '../protocol/resolve_injections.dart';
 import '../render/card_system_text_renderer.dart';
+import 'rust_injection_models.dart';
 
 /// Resolves one turn's injections. Pure business logic: no HTTP, no filesystem.
 class InjectionResolver {
   InjectionResolver({
     required InjectionAssetSource assetSource,
     CardSystemTextRenderer renderer = const CardSystemTextRenderer(),
-    WorldInfoMatcher matcher = const WorldInfoMatcher(),
-    WorldInfoBudgetAdmissionService admission =
-        const WorldInfoBudgetAdmissionService(),
     void Function(String message)? logger,
   }) : _assetSource = assetSource,
        _renderer = renderer,
-       _matcher = matcher,
-       _admission = admission,
        _log = logger;
 
   final InjectionAssetSource _assetSource;
   final CardSystemTextRenderer _renderer;
-  final WorldInfoMatcher _matcher;
-  final WorldInfoBudgetAdmissionService _admission;
 
   /// Optional sink for why-was-this-injected diagnostics. See [_logDecisions].
   final void Function(String message)? _log;
@@ -98,28 +92,22 @@ class InjectionResolver {
     final matches = snapshotContext == null
         ? _match(
             flattened,
+            books,
             boundCard,
             request,
-            _recursionDepthFor(books),
             recall,
+            currentInput: request.probe,
           )
-        : _matcher.findMatchingEntriesWithMetadata(
-            entries: [for (final entry in flattened) entry.compiled],
-            context: WorldInfoMatchContext(
-              historyMessages: snapshotContext.history,
-              defaultScanSources: const [WorldInfoScanSource.history],
-              personaDescription: snapshotContext.personaDescription,
-              characterDescription: boundCard?.description ?? '',
-              characterPersonality: boundCard?.personality ?? '',
-              characterDepthPrompt: boundCard?.depthPrompt?.text ?? '',
-              scenario: boundCard?.scenario ?? '',
-              creatorNotes: boundCard?.creatorNotes ?? '',
-            ),
-            characterId: boundCard?.id ?? request.characterCardId,
-            characterTags: boundCard?.tags ?? const [],
-            worldbooks: {for (final book in books) book.id: book.book},
-            generationTrigger: 'normal',
-            recall: recall,
+        : _match(
+            flattened,
+            books,
+            boundCard,
+            request,
+            recall,
+            history: snapshotContext.history,
+            currentInput: null,
+            defaultScanSources: const <String>['history'],
+            personaDescription: snapshotContext.personaDescription,
           );
     if (matches.isEmpty) {
       return ResolveInjectionsResult(card: card);
@@ -130,19 +118,16 @@ class InjectionResolver {
     final placeable = snapshotContext == null
         ? matches
         : matches.where((match) {
-            final placement = _placement(match.entry);
+            final placement = _placement(match.book.compiled);
             if (snapshotContext.accepts(placement)) return true;
-            final source = flattened.firstWhere(
-              (item) => item.compiled.id == match.entry.id,
-            );
             unplaced.add((
-              book: source.bookId,
-              uid: source.uid,
+              book: match.book.bookId,
+              uid: match.book.uid,
               placement: placement,
             ));
             return false;
           }).toList();
-    final admitted = _admit(placeable, flattened, request);
+    final admitted = _admit(placeable, request);
     _logDecisions(matches);
 
     // Dedupe last, after ordering and admission, so the host's already-injected
@@ -151,12 +136,11 @@ class InjectionResolver {
     // hosts keep injected content in their log, so "always on" must not mean
     // "appended again every turn".
     final entries = <ResolvedEntry>[];
-    for (final unit in _inInjectionOrder(admitted.units, flattened)) {
-      final source = flattened.firstWhere((item) => item.unitId == unit.unitId);
+    for (final source in _inInjectionOrder(admitted, flattened)) {
       final seenContent = request.alreadyInjectedContent;
       final digest = seenContent == null
           ? null
-          : promptDigest(unit.expandedText);
+          : promptDigest(source.compiled.content);
       final placement = snapshotContext == null
           ? null
           : _placement(source.compiled);
@@ -177,7 +161,7 @@ class InjectionResolver {
           book: source.bookId,
           uid: source.uid,
           key: source.matchedKey,
-          content: unit.expandedText,
+          content: source.compiled.content,
           contentDigest: digest,
           insertionOrder: source.compiled.insertionOrder,
           placement: placement,
@@ -192,31 +176,18 @@ class InjectionResolver {
     );
   }
 
-  WorldInfoPlacement _placement(WorldInfoEntry entry) => (
-    position: entry.position.name,
-    role: entry.messageRole,
-    depth: entry.position == WorldInfoPosition.atDepth ? entry.depth : null,
-    outlet: entry.position == WorldInfoPosition.outlet
-        ? entry.outletName
-        : null,
-  );
+  WorldInfoPlacement _placement(WorldbookEntry entry) => placementFor(entry);
 
-  /// Puts the admitted units into the response order the contract promises:
+  /// Puts admitted entries into the response order the contract promises:
   /// `insertionOrder` ascending, ties broken by position in the flattened books.
-  ///
-  /// This has to happen *here*, not before admission.
-  /// [WorldInfoBudgetAdmissionService] sorts only internally, to decide who gets
-  /// the remaining tokens; the plan it returns is the input order minus the
-  /// dropped units. The service restores presentation order independently of
-  /// the core's budget priority and stable unit ID ordering.
-  List<CompiledPromptUnit> _inInjectionOrder(
-    List<CompiledPromptUnit> units,
-    List<_FlatEntry> flattened,
+  List<FlatInjectionEntry> _inInjectionOrder(
+    List<FlatInjectionEntry> admitted,
+    List<FlatInjectionEntry> flattened,
   ) {
     final sourceOrderById = <String, int>{
       for (final item in flattened) item.unitId: item.sourceOrder,
     };
-    return units.toList()..sort((a, b) {
+    return admitted.toList()..sort((a, b) {
       final byOrder = a.injectionOrder.compareTo(b.injectionOrder);
       if (byOrder != 0) return byOrder;
       return (sourceOrderById[a.unitId] ?? 0).compareTo(
@@ -257,95 +228,125 @@ class InjectionResolver {
   ///
   /// [recall] likewise comes from the books (see [_recallFor]); when disabled the
   /// matcher behaves exactly as it did before the channel existed.
-  List<WorldInfoMatch> _match(
-    List<_FlatEntry> flattened,
+  List<RustInjectionMatch> _match(
+    List<FlatInjectionEntry> flattened,
+    List<ResolvedWorldbook> books,
     Character? card,
     ResolveInjectionsRequest request,
-    int maxRecursionDepth,
-    WorldInfoRecallOptions recall,
-  ) {
-    final entries = flattened
-        .map((item) => item.compiled)
-        .toList(growable: false);
+    WorldInfoRecallOptions recall, {
+    List<String> history = const <String>[],
+    String? currentInput,
+    List<String> defaultScanSources = const <String>[],
+    String? personaDescription,
+  }) {
+    final worldbooks = {for (final book in books) book.id: book.book};
     final tags = card?.tags ?? const <String>[];
+    final characterId = card?.id ?? request.characterCardId;
+    final description = card?.description ?? '';
+    final personality = card?.personality ?? '';
+    final depthPrompt = card?.depthPrompt?.text ?? '';
+    final scenario = card?.scenario ?? '';
+    final creatorNotes = card?.creatorNotes ?? '';
+    final persona = personaDescription ?? '';
 
-    final probeOnly = WorldInfoMatchContext(history: request.probe);
-    final full = WorldInfoMatchContext(
-      history: request.probe,
-      characterDescription: card?.description ?? '',
-      characterPersonality: card?.personality ?? '',
-      characterDepthPrompt: card?.depthPrompt?.text ?? '',
-      scenario: card?.scenario ?? '',
-      creatorNotes: card?.creatorNotes ?? '',
-    );
-
-    final hasOptIn = entries.any(
-      (entry) => entry.runtimePolicy.targeting.scanSources.isNotEmpty,
-    );
-
-    String matchKey(WorldInfoEntry entry) => '${entry.worldbookId}:${entry.id}';
-    final merged = <String, WorldInfoMatch>{};
-    void collect(
-      WorldInfoMatchContext context,
-      bool Function(WorldInfoEntry) keep,
-    ) {
-      for (final match in _matcher.findMatchingEntriesWithMetadata(
-        entries: entries,
-        context: context,
-        characterId: card?.id ?? request.characterCardId,
+    final merged = <String, RustInjectionMatch>{};
+    void collect({
+      required bool? probeOnly,
+      required List<String> requestHistory,
+      required String? requestCurrentInput,
+      required List<String> defaultSources,
+      required bool includeSourceText,
+    }) {
+      final payload = matchRequestJson(
+        entries: flattened,
+        books: worldbooks,
+        currentInput: requestCurrentInput,
+        characterId: characterId,
         characterTags: tags,
-        maxRecursionDepth: maxRecursionDepth,
-        recall: recall,
-      )) {
-        if (!keep(match.entry)) continue;
-        merged.putIfAbsent(matchKey(match.entry), () => match);
+        characterDescription: description,
+        characterPersonality: personality,
+        characterDepthPrompt: depthPrompt,
+        scenario: scenario,
+        creatorNotes: creatorNotes,
+        personaDescription: persona,
+        minScore: recall.minScore,
+        maxCandidates: recall.maxCandidates,
+        probeOnly: probeOnly,
+        history: requestHistory,
+        defaultScanSources: defaultSources,
+        includeSourceText: includeSourceText,
+        flat: requestCurrentInput != null,
+      );
+      final result = PromptCompilerFfi.instance().callAny(
+        'starry_prompt_compiler_match',
+        payload,
+      );
+      final matches = result is Map ? result['matches'] : result;
+      if (matches is! List) return;
+      for (final raw in matches) {
+        if (raw is! Map) continue;
+        final bookId = '${raw['book_id']}';
+        final entryId = '${raw['entry_id']}';
+        final item = flattened.firstWhere(
+          (candidate) => candidate.unitId == entryId,
+          orElse: () => flattened.firstWhere(
+            (candidate) =>
+                candidate.bookId == bookId && candidate.uid == entryId,
+            orElse: () => throw StateError('unknown match $bookId/$entryId'),
+          ),
+        );
+        item.matchedKey = raw['matched_key'] as String?;
+        merged.putIfAbsent(
+          item.unitId,
+          () => RustInjectionMatch(
+            book: item,
+            entry: entryId,
+            matchedKey: raw['matched_key'] as String?,
+            reason: switch (raw['reason']) {
+              'lexical' => 'semantic',
+              final reason => '$reason',
+            },
+            score: (raw['score'] as num?)?.toDouble(),
+          ),
+        );
       }
     }
 
-    collect(
-      probeOnly,
-      (entry) => entry.runtimePolicy.targeting.scanSources.isEmpty,
-    );
-    if (hasOptIn) {
+    if (history.isNotEmpty || currentInput == null) {
       collect(
-        full,
-        (entry) => entry.runtimePolicy.targeting.scanSources.isNotEmpty,
+        probeOnly: null,
+        requestHistory: history,
+        requestCurrentInput: currentInput,
+        defaultSources: defaultScanSources,
+        includeSourceText: true,
       );
+    } else {
+      collect(
+        probeOnly: true,
+        requestHistory: const <String>[],
+        requestCurrentInput: currentInput,
+        defaultSources: const <String>[],
+        includeSourceText: false,
+      );
+      final hasOptIn = flattened.any((entry) {
+        final scanSources = knowledgeEntryJson(entry)['scan_sources'];
+        return scanSources is List && scanSources.isNotEmpty;
+      });
+      if (hasOptIn) {
+        collect(
+          probeOnly: false,
+          requestHistory: const <String>[],
+          requestCurrentInput: currentInput,
+          defaultSources: const <String>[],
+          includeSourceText: true,
+        );
+      }
     }
 
-    if (merged.isEmpty) return const <WorldInfoMatch>[];
-    // Walk `flattened` rather than sorting `merged`: flatten order is already the
-    // canonical source order, so this restores it without inventing a comparator.
-    return <WorldInfoMatch>[
+    return <RustInjectionMatch>[
       for (final item in flattened)
-        if (merged[matchKey(item.compiled)] != null)
-          merged[matchKey(item.compiled)]!,
+        if (merged[item.unitId] case final match?) match,
     ];
-  }
-
-  /// How deep keyword cascading may go for this request.
-  ///
-  /// The matcher cascades unconditionally: after each pass it appends the matched
-  /// entries' *content* to the scan text and matches again, up to its own default
-  /// depth of 3. Worldbook content is dense with cross-references, so on the real
-  /// bundled worldbook fixtures that turned "你好" into an almost total pull-in — one entry
-  /// mentions 弦化, which matches another, which mentions 巴布洛, and so on.
-  ///
-  /// SillyTavern gates exactly this behind a per-book `recursive_scanning` flag
-  /// which is **off** by default, and the canonical drafts carry it. Depth 0 means
-  /// "match the probe once and stop", which is what a non-recursive book asks for.
-  ///
-  /// With several books bound, the most permissive setting wins: a book that asked
-  /// for recursion still gets it, and an entry that must never be reached by
-  /// cascading has its own `preventRecursion` for that.
-  int _recursionDepthFor(List<ResolvedWorldbook> books) {
-    var depth = 0;
-    for (final book in books) {
-      if (!book.book.recursiveScanning) continue;
-      final allowed = book.book.maxRecursionDepth;
-      if (allowed > depth) depth = allowed;
-    }
-    return depth;
   }
 
   /// Records *why* each entry matched, without recording any of its text.
@@ -360,14 +361,13 @@ class InjectionResolver {
   /// behavior needs the decision, not the user's private prose. Entry keys are
   /// authored metadata (they are the thing being debugged), so the matched key is
   /// included while the conversation is not.
-  void _logDecisions(List<WorldInfoMatch> matches) {
+  void _logDecisions(List<RustInjectionMatch> matches) {
     final log = _log;
     if (log == null) return;
     for (final match in matches) {
-      final reason = match.activationReason.name;
       final score = match.score;
       log(
-        'starry-injection match id=${match.entry.id} reason=$reason'
+        'starry-injection match id=${match.entry} reason=${match.reason}'
         '${match.matchedKey == null ? '' : ' key=${match.matchedKey}'}'
         '${score == null ? '' : ' score=${score.toStringAsFixed(3)}'}',
       );
@@ -432,8 +432,8 @@ class InjectionResolver {
   /// Flattens books into one list, strictly in host-requested order.
   ///
   /// Source position breaks display order ties in the response.
-  List<_FlatEntry> _flatten(List<ResolvedWorldbook> books) {
-    final flattened = <_FlatEntry>[];
+  List<FlatInjectionEntry> _flatten(List<ResolvedWorldbook> books) {
+    final flattened = <FlatInjectionEntry>[];
     var index = 0;
     for (final book in books) {
       final identities = <String>{};
@@ -446,15 +446,11 @@ class InjectionResolver {
           );
         }
         flattened.add(
-          _FlatEntry(
+          FlatInjectionEntry(
             bookId: book.id,
             uid: entry.entryUid,
             sourceOrder: index,
-            compiled: WorldInfoEntry.fromCanonicalEntry(
-              entry,
-              sourceEntryId: promptDigest([book.id, entry.entryUid]),
-              sourceWorldbookId: book.id,
-            ),
+            compiled: entry,
           ),
         );
         index++;
@@ -463,143 +459,27 @@ class InjectionResolver {
     return flattened;
   }
 
-  /// Uses the same planner, frozen candidates and admission as model hosts.
+  /// Uses the Rust matcher and the Rust admission pass.
   /// This endpoint's allowance is a worldbook sublimit: ignoreBudget content
   /// remains subject to the caller's final model budget, outside this endpoint.
-  _AdmissionOutcome _admit(
-    List<WorldInfoMatch> matches,
-    List<_FlatEntry> flattened,
+  List<FlatInjectionEntry> _admit(
+    List<RustInjectionMatch> matches,
     ResolveInjectionsRequest request,
   ) {
-    final entries = <WorldInfoEntry>[];
-    for (final match in matches) {
-      final source = flattened.firstWhere(
-        (item) =>
-            item.compiled.id == match.entry.id &&
-            item.bookId == match.entry.worldbookId,
-      );
-      source.matchedKey = match.matchedKey;
-      entries.add(match.entry);
-    }
-
-    final available = request.budget?.availableTokens;
-    final policy = WorldInfoBudgetPlan(
-      enabled: available != null,
-      percent: 1,
-      capTokens: available,
-    );
-    final plan = const PromptExecutionPlanner().buildDomainPlan(
-      DomainPromptPlanningInput(
-        worldInfoEntries: entries,
-        worldInfoPlanningMode: WorldInfoPlanningMode.flatInjections,
-        worldInfoBudgetPlan: policy,
+    final entries = [for (final match in matches) match.book];
+    final result = PromptCompilerFfi.instance().call(
+      'starry_prompt_compiler_admit_flat',
+      admissionRequestJson(
+        entries: entries,
+        availableTokens: request.budget?.availableTokens,
       ),
     );
-    final snapshots = <PromptSourceSnapshot>[];
-    for (final bookId in entries.map((e) => e.worldbookId).toSet()) {
-      final contentHash = promptDigest([
-        for (final e in entries.where((e) => e.worldbookId == bookId))
-          [
-            e.id,
-            e.content,
-            e.insertionOrder,
-            e.ignoreBudget,
-            e.runtimePolicy.budget.tier,
-          ],
-      ]);
-      snapshots.add(
-        PromptSourceSnapshot(
-          key: bookId,
-          locator: 'injection:$bookId',
-          resourceId: bookId,
-          revision: contentHash,
-          contentHash: contentHash,
-        ),
-      );
-    }
-    final candidates = const DomainPromptCompiler().prepareCandidates(
-      compilationId: promptDigest(snapshots.map((s) => s.toJson()).toList()),
-      executionPlan: plan,
-      sourceSnapshots: snapshots,
-      unitSnapshotKeys: {
-        for (final unit in plan.shellSequence)
-          if (unit.sourceKind == ExecutionSourceKind.worldInfoEntry)
-            unit.id: unit.sourceRef,
-      },
-      inputSnapshot: PromptInputSnapshot(
-        canonicalInputDigest: promptDigest(request.probe),
-        scanHistoryDigest: promptDigest(request.probe),
-        variablesDigest: promptDigest({}),
-        environmentDigest: promptDigest('literal-injection-v1'),
-      ),
-      speakerRef: const PromptSpeakerRef(kind: PromptSpeakerKind.assistant),
-      transformer: PromptContentTransformer(
-        macroService: MacroService(const MacroContext()),
-        chatId: 'injection',
-      ),
-      currentInput: '',
-      historyTransformDigest: promptDigest('literal-injection-v1'),
-      contentPolicy: PromptContentPolicy.literalInjectionText,
-    );
-    final byId = {for (final unit in candidates.units) unit.unitId: unit};
-    final hostBudget = PromptAdmissionBudget(
-      candidateDigest: candidates.digest,
-      budgetSnapshotDigest: promptDigest({
-        'estimator': 'injection_utf16_div4_message4_v1',
-        'available_tokens': available,
-      }),
-      layoutHistoryDigest: promptDigest([]),
-      inputLimit: _unlimitedTokens,
-      worldbookAvailableTokens: _unlimitedTokens,
-      emissionCosts: {
-        for (final emission in candidates.emissions)
-          emission.emissionId:
-              (byId[emission.unitId]!.expandedText.trim().length / 4).ceil() +
-              4,
-      },
-      admittedNonWorldbookUnitIds: const [],
-      fixedContextCost: 0,
-      nonWorldbookPromptCost: 0,
-      protectedHistoryCost: 0,
-    );
-    final result = _admission.admitCandidates(
-      candidates,
-      hostBudget,
-      worldInfoPolicy: policy,
-      mode: WorldInfoAdmissionMode.injectionAllowance,
-    );
-    return _AdmissionOutcome(units: result.selectedUnits);
+    final selected = (result['selected_unit_ids'] as List? ?? const [])
+        .cast<String>()
+        .toSet();
+    return [
+      for (final entry in entries)
+        if (selected.contains(entry.unitId)) entry,
+    ];
   }
-
-  /// Sentinel for "the host sent no budget": large enough to admit everything
-  /// without special-casing the admission service.
-  static const int _unlimitedTokens = 1 << 30;
-}
-
-class _AdmissionOutcome {
-  const _AdmissionOutcome({required this.units});
-
-  final List<CompiledPromptUnit> units;
-}
-
-class _FlatEntry {
-  _FlatEntry({
-    required this.bookId,
-    required this.uid,
-    required this.sourceOrder,
-    required this.compiled,
-  });
-
-  final String bookId;
-  final String uid;
-  String get unitId => 'wi:$bookId:${compiled.id}';
-
-  /// Position in the flattened book list, assigned once at flatten time.
-  ///
-  /// Breaks response placement ties after admission, not budget priority ties.
-  /// It reflects the host's requested book order rather than keyword discovery,
-  /// so probe wording cannot reshuffle equally placed response entries.
-  final int sourceOrder;
-  final WorldInfoEntry compiled;
-  String? matchedKey;
 }

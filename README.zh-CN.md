@@ -8,17 +8,25 @@
 
 ## 快速开始
 
-使用 Dart 3.9.2 或更新版本。将领域实体、编译器、编解码与本仓库放在同级目录，
-本地依赖使用 `pubspec.yaml` 声明的兄弟路径。
-
-在本仓库使用空绑定启动本地示例：
+使用 Dart 3.9.2 或更新版本，以及 Rust 1.88 或更新版本。编译器不再是 Dart 包；
+先构建 C ABI，再把服务指向动态库。
 
 ```sh
+# 在 ../starry_prompt_compiler
+cargo build -p starry-prompt-compiler-ffi --release --locked
+
+# 在本仓库
 dart pub get
+export STARRY_PROMPT_COMPILER_LIB=../starry_prompt_compiler/target/release/libstarry_prompt_compiler_ffi.so
 binding_file="$(mktemp)"
 printf '{}\n' > "$binding_file"
 dart run bin/serve.dart --binding "$binding_file" --port 0 --api-key example-key
 ```
+
+Windows 使用 `starry_prompt_compiler_ffi.dll`，Linux 使用
+`libstarry_prompt_compiler_ffi.so`，macOS 使用
+`libstarry_prompt_compiler_ffi.dylib`。`STARRY_PROMPT_COMPILER_LIB` 在库不在
+平台加载路径时必须设置；库缺失或拒绝请求时服务失败关闭。
 
 把 `PORT` 换成终端显示的端口，在另一个终端检查服务状态：
 

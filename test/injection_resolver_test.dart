@@ -6,7 +6,6 @@
 // what is verified here is that the service *delegates* rather than reimplements
 // (the old Node mock's plain-substring matcher is exactly the drift this guards).
 
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 import 'package:starry_injection_service/starry_injection_service.dart';
 import 'package:test/test.dart';
@@ -161,6 +160,37 @@ void main() {
       });
     }
 
+    test('flat resolve honors the book allow_entry_cascade switch', () async {
+      List<WorldbookEntry> entries() => [
+        testEntry(
+          uid: 'direct',
+          keys: const ['alpha'],
+          content: 'cascade-beta',
+        ),
+        testEntry(uid: 'cascade', keys: const ['beta'], content: 'second'),
+      ];
+      FakeAssetSource source({required bool allow}) => FakeAssetSource(
+        books: {
+          'book-a': testBook(
+            id: 'book-a',
+            now: now,
+            recursiveScanning: true,
+            maxRecursionDepth: 2,
+            allowEntryCascade: allow,
+            entries: entries(),
+          ),
+        },
+      );
+      final enabled = await InjectionResolver(
+        assetSource: source(allow: true),
+      ).resolve(request(probe: 'alpha'));
+      expect(enabled.entries.map((entry) => entry.uid), ['direct', 'cascade']);
+      final disabled = await InjectionResolver(
+        assetSource: source(allow: false),
+      ).resolve(request(probe: 'alpha'));
+      expect(disabled.entries.map((entry) => entry.uid), ['direct']);
+    });
+
     test(
       'library-qualified runtime identity gives deterministic recall tie-break',
       () async {
@@ -212,43 +242,6 @@ void main() {
         expect(repeated.entries.single.book, result.entries.single.book);
       },
     );
-
-    test('runtime occurrence identity preserves canonical fields', () {
-      final canonical = testEntry(
-        uid: 'same',
-        keys: ['alpha'],
-        secondaryKeys: ['beta'],
-        selective: true,
-        selectiveLogic: 3,
-        insertionOrder: 19,
-        extensions: {
-          'targetingPolicy': {
-            'scanSources': ['scenario'],
-          },
-          'budgetPolicy': {'ignoreLimit': true},
-        },
-      );
-      final before = canonical.toJson();
-      final normal = WorldInfoEntry.fromCanonicalEntry(canonical);
-      final occurrence = WorldInfoEntry.fromCanonicalEntry(
-        canonical,
-        runtimeId: 'runtime-identity',
-      );
-      expect(occurrence.id, 'runtime-identity');
-      expect(normal.id, canonical.id);
-      expect(occurrence.worldbookId, normal.worldbookId);
-      expect(occurrence.content, normal.content);
-      expect(occurrence.keys, normal.keys);
-      expect(occurrence.secondaryKeys, normal.secondaryKeys);
-      expect(occurrence.selectiveLogic, normal.selectiveLogic);
-      expect(occurrence.insertionOrder, normal.insertionOrder);
-      expect(
-        occurrence.runtimePolicy.targeting.scanSources,
-        normal.runtimePolicy.targeting.scanSources,
-      );
-      expect(occurrence.ignoreBudget, normal.ignoreBudget);
-      expect(canonical.toJson(), before);
-    });
 
     test('constant entries inject with no matched key', () async {
       final resolver = InjectionResolver(
@@ -1317,6 +1310,58 @@ void main() {
           expect(result.entries.single.content, text);
         }
       }
+    });
+
+    test('equal ranks use unit ID for admission, not response order', () async {
+      // Both optional entries cost five under the service allowance. The
+      // authored order is deliberately opposite to wi:book:a < wi:book:z.
+      final resolver = InjectionResolver(
+        assetSource: FakeAssetSource(
+          books: {
+            'book': testBook(
+              id: 'book',
+              now: now,
+              entries: [
+                testEntry(
+                  uid: 'z',
+                  constant: true,
+                  comment: 'World Info',
+                  content: 'AAAA',
+                ),
+                testEntry(
+                  uid: 'a',
+                  constant: true,
+                  comment: 'World Info',
+                  content: 'BBBB',
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+
+      Future<ResolveInjectionsResult> resolve(int allowance) =>
+          resolver.resolve(
+            request(
+              books: ['book'],
+              budget: ResolveInjectionsBudget(
+                contextWindow: allowance,
+                currentEstimate: 0,
+                injectRatio: 1,
+              ),
+            ),
+          );
+
+      expect((await resolve(4)).entries, isEmpty);
+      final tight = await resolve(5);
+      expect(tight.entries.map((e) => [e.book, e.uid, e.content]), [
+        ['book', 'a', 'BBBB'],
+      ]);
+      final wide = await resolve(10);
+      expect(wide.entries.map((e) => [e.book, e.uid, e.content]), [
+        ['book', 'z', 'AAAA'],
+        ['book', 'a', 'BBBB'],
+      ]);
     });
 
     test('equal entry UIDs in different books retain both sources', () async {

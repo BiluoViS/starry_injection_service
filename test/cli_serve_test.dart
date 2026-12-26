@@ -32,8 +32,16 @@ void main() {
       expect(options.publishDiscovery, isFalse);
       expect(options.fault, cli.FaultMode.none);
       expect(options.delayMs, 0);
+      expect(options.requireNative, isFalse);
       expect(options.bindingPath, 'assets/binding.json');
       expect(options.help, isFalse);
+    });
+
+    test('native readiness is an explicit startup gate', () {
+      expect(
+        cli.Options.parse(const <String>['--require-native']).requireNative,
+        isTrue,
+      );
     });
 
     test('every fault mode is reachable by name', () {

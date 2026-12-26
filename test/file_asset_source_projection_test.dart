@@ -19,7 +19,6 @@ import 'dart:io';
 import 'package:starry_character_card_codec/starry_character_card_codec.dart';
 import 'package:starry_injection_service/starry_injection_service_dev.dart';
 import 'package:starry_injection_service/starry_injection_service.dart';
-import 'package:starry_prompt_compiler/starry_prompt_compiler.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -287,17 +286,13 @@ void main() {
         characterCardId: '',
         worldbookIds: <String>['book-a'],
       );
-      final compiled = WorldInfoEntry.fromCanonicalEntry(
-        binding.worldbooks.single.book.entries.single,
-      );
+      final projected = binding.worldbooks.single.book.entries.single;
 
-      expect(compiled.runtimePolicy.budget.tier, 'low');
+      expect((projected.extensions['budgetPolicy'] as Map)['tier'], 'low');
       expect(
-        compiled.runtimePolicy.targeting.scanSources,
-        <WorldInfoScanSource>[
-          WorldInfoScanSource.history,
-          WorldInfoScanSource.scenario,
-        ],
+        ((projected.extensions['targetingPolicy'] as Map)['scanSources']
+            as List),
+        <String>['history', 'scenario'],
       );
     });
 

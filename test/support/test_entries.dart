@@ -88,6 +88,7 @@ Worldbook testBook({
   String name = 'Test Book',
   bool recursiveScanning = false,
   int maxRecursionDepth = 3,
+  bool allowEntryCascade = true,
   Map<String, dynamic> extensions = const <String, dynamic>{},
 }) {
   return Worldbook(
@@ -100,7 +101,7 @@ Worldbook testBook({
     // Off by default, matching both the canonical default and SillyTavern's.
     recursiveScanning: recursiveScanning,
     maxRecursionDepth: maxRecursionDepth,
-    allowEntryCascade: false,
+    allowEntryCascade: allowEntryCascade,
     tags: const <String>[],
     creatorNotes: '',
     extensions: extensions,

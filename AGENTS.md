@@ -2,24 +2,22 @@
 
 Starry 的本地注入服务:`/v1/injections:resolve` 端点的**唯一实现**。
 回答"这一轮该注入什么",方式是把外部资产翻译成 Starry canonical
-(`starry_character_card_codec`),然后把选择、排序、预算准入委托给提示词核心
-(`starry_prompt_compiler`)。
+(`starry_character_card_codec`),然后把选择、排序、预算准入委托给 Rust
+提示词编译器（通过 `dart:ffi`）。
 
 Flutter app 通过 `injection_service_host.dart` 使用同一个服务类，
 只换 assetSource / healthSource / bindingsSource。
 不得在宿主重新实现 matcher；`matchWholeWords`、`caseSensitive`、
-`selectiveLogic` 的语义由提示词编译包负责。
+`selectiveLogic` 的语义由 Rust 编译器负责。
 
 ## 1. 架构边界
 
 **服务层不重新实现匹配、排序或裁剪。** 当前代码遵守了这条:
 
-- matching → `WorldInfoMatcher.findMatchingEntriesWithMetadata`。
-- 统一规划 → `PromptExecutionPlanner.buildDomainPlan`。
-- 冻结正文 → `DomainPromptCompiler.prepareCandidates`。
-- 宿主计费 → `PromptAdmissionBudget`；服务消费外部注入额度，不推断模型容量。
-- ordering + 预算准入 → `WorldInfoBudgetAdmissionService.admitCandidates`。
-- `_inInjectionOrder` 在准入之后只决定响应顺序；优先级由编译包统一判断。
+- matching → FFI `starry_prompt_compiler_match`（或聚合 `resolve`）。
+- flat candidate admission → FFI `starry_prompt_compiler_admit_flat`。
+- 响应顺序 → `_inInjectionOrder` 只按 `insertionOrder` 与源顺序整形。
+- 预算口径 → Dart 只计算 `(content.trim().length / 4).ceil() + 4`，准入在 Rust。
 
 ### 扁平注入宿主的明确策略
 
@@ -43,7 +41,7 @@ Flutter app 通过 `injection_service_host.dart` 使用同一个服务类，
 上述差异属于 `/v1/injections:resolve` 外部契约，不是 Starry 生产发送的回退路径。
 预算整条准入、字节原文、同 UID 跨书来源和去重分别由 resolver 回归测试覆盖。
 
-DSH 角色快照的私有 worker 允许额外提供带消息边界的本机扫描上下文。匹配器读取书级与条目级深度及显式来源；条目角色和位置单独返回。无法投递的命中项不参与准入并返回原位置用于诊断。正文与注入额度仍由同一核心以原文策略处理；历史字段及结构化结果不进入 HTTP 接口。
+DSH 角色快照的配对 Host 允许额外提供带消息边界的本机扫描上下文。匹配器读取书级与条目级深度及显式来源；条目角色和位置单独返回。无法投递的命中项不参与准入并返回原位置用于诊断。正文与注入额度仍由同一核心以原文策略处理；历史字段及结构化结果仅限快照协议，普通 flat 接口不接受这些字段。
 
 ### fail-open 的主体是客户端,不是服务端
 
@@ -53,13 +51,12 @@ DSH 角色快照的私有 worker 允许额外提供带消息边界的本机扫�
   400/401/404/409/422(`starry_local_injection_server.dart:68-137`),
   未预期异常变 500(`:218` 设初值,`:229-235` 兜底 catch 用它)。`:56-58` 明确反对"回 200 空计划" ——
   那与"没东西可注入"无法区分,会把 bug 藏起来。
-- **宿主侧对注入失败一律 fail-open**:客户端把一切失败转成分类结果而非抛出
-  (`src/client/resolve-injections.ts:154-197`),两个接缝在无计划或任何 throw 时
-  原样返回(`src/dsh/index.ts:651`、`:662-665`、`:714`、`:724-727`)。
-  **两个接缝都**把宿主自己的 `next()` 留在 fail-open catch 之外:卡接缝 `:630`(try 之前)、pre-step `:678`(内层 catch 之外)
-  (`:673-678`)—— 宿主的错误仍是宿主的错误。
+- **普通 Gateway 会话**：客户端把注入异常转成分类结果，无计划时不注入，
+  宿主自己的 `next()` 错误不能被注入异常处理吞掉。
+- **固定角色会话**：必须使用当前授权和已配对 Workspace Host。授权失效、
+  版本错配或编译失败时拒绝发送，不能改走普通 Gateway。
 
-两者串联:服务端 400 → 客户端分类为 `bad-request` → warn 后不注入、对话继续。
+普通 Gateway 示例：服务端 400 → 客户端分类为 `bad-request` → warn 后不注入、对话继续。
 
 `recall.enabled` 的主动拒绝(`resolve_injections.dart:89-95` → HTTP 400)
 属于前一句(请求畸形),是**必要的 fail-closed 校验**:静默接受会让宿主以为
@@ -205,6 +202,6 @@ WSL 里 `which dart`
   宿主会话保留用户选择，Gateway 继续负责资源解析、匹配和预算。关闭的库不得
   回退当前库或默认角色。
 - 不写墓碑注释，不为假想未来预埋兼容层。未声明的端点返回 404，
-  由 `test/http_contract_test.dart` 验证。当前端点恰三条:`POST /v1/injections:resolve`、
-  `GET /v1/health`、`GET /v1/bindings`。
+  由 `test/http_contract_test.dart` 验证。独立服务公开 `POST /v1/injections:resolve`、
+  `GET /v1/health`、`GET /v1/bindings` 和快照桥 `POST /v1/core`。
 - 临时产物放系统临时目录，正式交付遵守工作区 `AGENTS.md`。

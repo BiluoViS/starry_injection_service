@@ -12,7 +12,10 @@ Future<Map<String, dynamic>> resolve(
   int bookDepth = 2,
   int appendableDepth = 1,
   Map<String, dynamic>? budget,
+  Map<String, dynamic> bookFields = const <String, dynamic>{},
+  List<Map<String, dynamic>> extraBooks = const <Map<String, dynamic>>[],
 }) async {
+  final extraIds = [for (final extra in extraBooks) extra['id'] as String];
   final output =
       jsonDecode(
             await resolveSnapshotJson(
@@ -27,6 +30,7 @@ Future<Map<String, dynamic>> resolve(
                         'id': 'card',
                         'name': 'Ada',
                         'description': 'card-key',
+                        'tags': ['tag-alpha'],
                       },
                     },
                     {
@@ -34,6 +38,7 @@ Future<Map<String, dynamic>> resolve(
                       'content': {
                         'id': 'book',
                         'scan_depth': bookDepth,
+                        ...bookFields,
                         'entries': [
                           for (final entry in entries)
                             {
@@ -44,10 +49,31 @@ Future<Map<String, dynamic>> resolve(
                         ],
                       },
                     },
+                    for (final extra in extraBooks)
+                      {
+                        'locator': 'account:fixture#worldbook/${extra['id']}',
+                        'content': {
+                          'use_probability': false,
+                          ...extra,
+                          'entries': [
+                            for (final entry
+                                in extra['entries'] as List<dynamic>)
+                              {
+                                'worldbook_id': extra['id'],
+                                'use_probability': false,
+                                ...Map<String, dynamic>.from(entry as Map),
+                              },
+                          ],
+                        },
+                      },
                   ],
                 },
                 'request': {
-                  'assetLocators': [card, book],
+                  'assetLocators': [
+                    card,
+                    book,
+                    for (final id in extraIds) 'account:fixture#worldbook/$id',
+                  ],
                   'probe': 'latest-key',
                   'recall': {'maxCandidates': 0},
                   if (budget != null) 'budget': budget,
@@ -224,4 +250,150 @@ void main() {
       ]);
     },
   );
+
+  test('book cascade switch keeps direct hits and defaults to true', () async {
+    final entries = [
+      {...entry('direct', 'alpha'), 'content': 'cascade-beta'},
+      {...entry('cascade', 'beta'), 'content': 'second'},
+    ];
+    final cascadeOn = {'recursive_scanning': true, 'max_recursion_depth': 2};
+    final enabled = await resolve(
+      entries,
+      history: ['alpha'],
+      bookFields: cascadeOn,
+    );
+    expect((enabled['entries'] as List).map((e) => e['uid']), [
+      'direct',
+      'cascade',
+    ]);
+    final disabled = await resolve(
+      entries,
+      history: ['alpha'],
+      bookFields: {...cascadeOn, 'allow_entry_cascade': false},
+    );
+    expect((disabled['entries'] as List).map((e) => e['uid']), ['direct']);
+  });
+
+  test(
+    'entry prevent_recursion blocks cascade without dropping direct hit',
+    () async {
+      final entries = [
+        {
+          ...entry('direct', 'alpha'),
+          'content': 'cascade-beta',
+          'prevent_recursion': true,
+        },
+        {...entry('cascade', 'beta'), 'content': 'second'},
+      ];
+      final result = await resolve(
+        entries,
+        history: ['alpha'],
+        bookFields: {'recursive_scanning': true, 'max_recursion_depth': 2},
+      );
+      expect((result['entries'] as List).map((e) => e['uid']), ['direct']);
+    },
+  );
+
+  test('cascade follows book depth and cross-book boundaries', () async {
+    final chain = [
+      {...entry('a', 'alpha'), 'content': 'cascade-beta'},
+      {...entry('b', 'cascade-beta'), 'content': 'cascade-gamma'},
+      {...entry('c', 'cascade-gamma'), 'content': 'leaf'},
+    ];
+    final oneLevel = await resolve(
+      chain,
+      history: ['alpha'],
+      bookFields: {'recursive_scanning': true, 'max_recursion_depth': 1},
+    );
+    expect((oneLevel['entries'] as List).map((e) => e['uid']), ['a', 'b']);
+    final twoLevels = await resolve(
+      chain,
+      history: ['alpha'],
+      bookFields: {'recursive_scanning': true, 'max_recursion_depth': 2},
+    );
+    expect((twoLevels['entries'] as List).map((e) => e['uid']), [
+      'a',
+      'b',
+      'c',
+    ]);
+    final crossBook = await resolve(
+      [
+        {...entry('a', 'alpha'), 'content': 'cross-key'},
+      ],
+      history: ['alpha'],
+      bookFields: {'recursive_scanning': true, 'max_recursion_depth': 2},
+      extraBooks: [
+        {
+          'id': 'other',
+          'scan_depth': 2,
+          'recursive_scanning': true,
+          'max_recursion_depth': 2,
+          'entries': [
+            {...entry('other', 'cross-key'), 'content': 'other-body'},
+          ],
+        },
+      ],
+    );
+    expect(
+      (crossBook['entries'] as List).map((e) => '${e['book']}/${e['uid']}'),
+      ['$book/a', 'account:fixture#worldbook/other/other'],
+    );
+    final noCascade = await resolve(
+      [
+        {...entry('a', 'alpha'), 'content': 'cross-key'},
+      ],
+      history: ['alpha'],
+      bookFields: {
+        'recursive_scanning': true,
+        'max_recursion_depth': 2,
+        'allow_entry_cascade': false,
+      },
+      extraBooks: [
+        {
+          'id': 'other',
+          'scan_depth': 2,
+          'recursive_scanning': true,
+          'max_recursion_depth': 2,
+          'entries': [
+            {...entry('other', 'cross-key'), 'content': 'other-body'},
+          ],
+        },
+      ],
+    );
+    expect(
+      (noCascade['entries'] as List).map((e) => '${e['book']}/${e['uid']}'),
+      ['$book/a'],
+    );
+  });
+
+  test('history hits feed cascade and character filters still apply', () async {
+    final entries = [
+      {...entry('hist', 'old-key'), 'content': 'cascade-key'},
+      {
+        ...entry('filtered', 'cascade-key'),
+        'content': 'hidden',
+        'character_filter': {
+          'type': 'exclude',
+          'tags': ['tag-alpha'],
+        },
+      },
+      {
+        ...entry('allowed', 'cascade-key'),
+        'content': 'visible',
+        'character_filter': {
+          'type': 'include',
+          'tags': ['tag-alpha'],
+        },
+      },
+    ];
+    final result = await resolve(
+      entries,
+      history: ['old-key'],
+      bookFields: {'recursive_scanning': true, 'max_recursion_depth': 2},
+    );
+    expect((result['entries'] as List).map((e) => e['uid']), [
+      'hist',
+      'allowed',
+    ]);
+  });
 }

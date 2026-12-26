@@ -16,7 +16,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../application/injection_resolver.dart';
+import '../ffi/prompt_compiler_ffi.dart';
 import '../protocol/health.dart';
+import '../application/resolve_snapshot_json.dart';
 import '../protocol/resolve_injections.dart';
 import 'bindings_read_source.dart';
 import 'workspace_request_rewrite.dart';
@@ -24,6 +26,9 @@ import '../application/workspace_resolution.dart';
 
 /// The injection endpoint path.
 const String resolveInjectionsPath = '/v1/injections:resolve';
+
+/// Local snapshot resolution accepts snapshot, request and optional worldInfo.
+const String corePath = '/v1/core';
 
 /// The read-only bindings view path.
 ///
@@ -38,7 +43,9 @@ const String bindingsPath = '/v1/bindings';
 const String starryApiVersion = '1';
 
 /// Largest request body accepted, so a runaway caller cannot exhaust memory.
-const int maxRequestBodyBytes = 1 << 20;
+/// Largest snapshot body accepted by `/v1/core`. The DSH and Workspace Host
+/// clients enforce the same UTF-8 byte limit before sending.
+const int maxRequestBodyBytes = 32 << 20;
 
 /// A status code plus JSON body, ready to write.
 class InjectionHttpResponse {
@@ -171,6 +178,8 @@ class StarryLocalInjectionServer {
     InjectionHealthSource? healthSource,
     BindingsReadSource? bindingsSource,
     this.assetProbe,
+    this.nativeReadiness,
+    this.coreSnapshotResolver,
     void Function(String message)? logger,
   }) : healthSource = healthSource ?? const _AlwaysReadyHealthSource(),
        bindingsSource = bindingsSource ?? const EmptyBindingsReadSource(),
@@ -204,6 +213,19 @@ class StarryLocalInjectionServer {
   /// loading -- the same outcome, discovered one step later.
   final WorkspaceAssetProbe? assetProbe;
 
+  /// Optional startup gate for carriers that require the Rust compiler.
+  ///
+  /// Library-level protocol tests may omit this gate and exercise HTTP with a
+  /// fake resolver. Production carriers pass the native compiler readiness
+  /// check so health cannot point at a service that cannot execute core work.
+  final void Function()? nativeReadiness;
+
+  /// Snapshot bridge used by `POST /v1/core`; defaults to the native compiler.
+  ///
+  /// Tests inject a failing resolver to exercise the error mapping without
+  /// unloading the process-wide compiler singleton.
+  final Future<String> Function(String input)? coreSnapshotResolver;
+
   final void Function(String message) _log;
 
   HttpServer? _server;
@@ -215,6 +237,7 @@ class StarryLocalInjectionServer {
 
   Future<void> start() async {
     if (_server != null) return;
+    nativeReadiness?.call();
     // InternetAddress.loopbackIPv4 only: this service must never be reachable
     // off-box, and binding "any" would expose a user's cards to the network.
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
@@ -351,6 +374,7 @@ class StarryLocalInjectionServer {
   Future<InjectionHttpResponse> _route(HttpRequest request) async {
     final path = request.uri.path;
     if (path != resolveInjectionsPath &&
+        path != corePath &&
         path != healthPath &&
         path != bindingsPath) {
       return const InjectionHttpResponse(404, <String, dynamic>{
@@ -364,7 +388,9 @@ class StarryLocalInjectionServer {
     // a caller trying to write, and answering it with anything except 405 --
     // including a friendly 200 that ignores the body -- would suggest the write
     // was accepted.
-    final expectedMethod = path == resolveInjectionsPath ? 'POST' : 'GET';
+    final expectedMethod = path == resolveInjectionsPath || path == corePath
+        ? 'POST'
+        : 'GET';
     if (request.method != expectedMethod) {
       return InjectionHttpResponse(405, <String, dynamic>{
         'error': 'method_not_allowed',
@@ -459,6 +485,33 @@ class StarryLocalInjectionServer {
         'error': 'bad_request',
         'message': 'body must be a JSON object',
       });
+    }
+
+    if (path == corePath) {
+      // Keep rejected snapshots in the normal envelope, but report a missing
+      // native compiler as a service failure without returning its details.
+      try {
+        final resolver = coreSnapshotResolver ?? resolveSnapshotJson;
+        final envelope =
+            jsonDecode(await resolver(jsonEncode(decoded)))
+                as Map<String, dynamic>;
+        final error = envelope['error'];
+        if (envelope['ok'] == false &&
+            error is Map &&
+            error['code'] == 'native_unavailable') {
+          return const InjectionHttpResponse(503, <String, dynamic>{
+            'error': 'native_unavailable',
+          });
+        }
+        return InjectionHttpResponse(200, envelope);
+      } on PromptCompilerFfiException catch (error) {
+        if (error.code == 'native_unavailable') {
+          return const InjectionHttpResponse(503, <String, dynamic>{
+            'error': 'native_unavailable',
+          });
+        }
+        rethrow;
+      }
     }
 
     return handleResolve(

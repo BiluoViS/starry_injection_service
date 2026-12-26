@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:starry_injection_service/src/application/resolve_snapshot_json.dart';
+import 'support/local_prompt_variables.dart';
 import 'package:test/test.dart';
 
 Future<Map<String, dynamic>> run(
@@ -10,7 +10,7 @@ Future<Map<String, dynamic>> run(
 }) async {
   final envelope =
       jsonDecode(
-            await resolveSnapshotJson(
+            await replayVariableFixture(
               jsonEncode({
                 'localPrompt': {
                   'texts': texts,
@@ -155,7 +155,7 @@ void main() {
       };
       final envelope =
           jsonDecode(
-                await resolveSnapshotJson(
+                await replayVariableFixture(
                   jsonEncode({
                     'localPrompt': {
                       'texts': ['{{getvar::V8}}'],

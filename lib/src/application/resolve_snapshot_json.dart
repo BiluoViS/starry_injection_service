@@ -1,20 +1,12 @@
 import 'dart:convert';
 
 import '../../starry_injection_core.dart';
-import 'local_prompt_json.dart';
+import '../ffi/prompt_compiler_ffi.dart';
 
-/// Stable JSON boundary shared by Dart VM verification and the JS worker.
+/// Resolve a canonical character and worldbook snapshot.
 Future<String> resolveSnapshotJson(String input) async {
   try {
     final raw = jsonDecode(input);
-    if (raw is Map<String, dynamic> &&
-        raw['localPrompt'] is Map<String, dynamic>) {
-      return localPromptJson(raw['localPrompt'] as Map<String, dynamic>);
-    }
-    if (raw is Map<String, dynamic> &&
-        raw['localPreset'] is Map<String, dynamic>) {
-      return localPresetJson(raw['localPreset'] as Map<String, dynamic>);
-    }
     if (raw is! Map || raw['snapshot'] is! Map || raw['request'] is! Map) {
       throw const InjectionProtocolException(
         'snapshot and request are required',
@@ -86,6 +78,15 @@ Future<String> resolveSnapshotJson(String input) async {
             ),
     );
     return jsonEncode({'ok': true, 'result': result.toJson()});
+  } on PromptCompilerFfiException catch (error) {
+    return jsonEncode({
+      'ok': false,
+      'error': {
+        'kind': error.code,
+        'code': error.code,
+        'message': error.message,
+      },
+    });
   } on Object catch (error) {
     return jsonEncode({
       'ok': false,
