@@ -617,9 +617,8 @@ void main() {
         },
       );
 
-      test('two scan passes hand off in positional order', () async {
-        // An opt-in entry is matched in the second pass, so a discovery-order
-        // tie-break would always sink it below probe-only entries.
+      test('mixed scan sources hand off in positional order', () async {
+        // Scan source must not reorder equally placed entries in the response.
         final source = FakeAssetSource(
           cards: <String, Character>{
             'card-a': testCard(name: 'Aria', description: 'zeta', now: now),
@@ -1314,7 +1313,7 @@ void main() {
 
     test('equal ranks use unit ID for admission, not response order', () async {
       // Both optional entries cost five under the service allowance. The
-      // authored order is deliberately opposite to wi:book:a < wi:book:z.
+      // authored order is deliberately opposite to the stable pair order (book, a) < (book, z).
       final resolver = InjectionResolver(
         assetSource: FakeAssetSource(
           books: {

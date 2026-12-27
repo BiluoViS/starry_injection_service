@@ -32,7 +32,7 @@ class FlatInjectionEntry {
   final WorldbookEntry compiled;
   String? matchedKey;
 
-  String get unitId => 'wi:$bookId:$uid';
+  late final String unitId = canonicalPromptJson([bookId, uid]);
 
   int get injectionOrder => compiled.insertionOrder;
 }
@@ -61,7 +61,7 @@ Map<String, dynamic> knowledgeEntryJson(
   final entry = item.compiled;
   final policy = _runtimePolicy(entry);
   return <String, dynamic>{
-    'id': item.unitId,
+    'id': item.uid,
     'keys': entry.keys,
     'secondary_keys': entry.secondaryKeys,
     'text': entry.content,
@@ -80,7 +80,7 @@ Map<String, dynamic> knowledgeEntryJson(
         : null,
     'scan_depth': flat && entry.entryScanDepth == 0 ? 1 : entry.entryScanDepth,
     'scan_sources': _scanSources(entry, policy),
-    'required_term_groups': const <List<String>>[],
+    'required_term_groups': _termGroups(policy['requiredTermGroups']),
     'generation_triggers': entry.constant
         ? const <String>[]
         : _generationTriggers(entry, policy),
@@ -136,27 +136,12 @@ Map<String, dynamic> matchRequestJson({
   required String personaDescription,
   required double minScore,
   required int maxCandidates,
-  bool? probeOnly,
+  required int randomSeed,
   List<String> history = const <String>[],
-  List<String> defaultScanSources = const <String>[],
-  bool includeSourceText = true,
   bool flat = false,
 }) {
-  final selected = switch (probeOnly) {
-    null => entries,
-    true => entries.where(
-      (entry) =>
-          _scanSources(entry.compiled, _runtimePolicy(entry.compiled)).isEmpty,
-    ),
-    false => entries.where(
-      (entry) => _scanSources(
-        entry.compiled,
-        _runtimePolicy(entry.compiled),
-      ).isNotEmpty,
-    ),
-  };
   final byBook = <String, List<FlatInjectionEntry>>{};
-  for (final entry in selected) {
+  for (final entry in entries) {
     byBook.putIfAbsent(entry.bookId, () => <FlatInjectionEntry>[]).add(entry);
   }
   return <String, dynamic>{
@@ -174,17 +159,15 @@ Map<String, dynamic> matchRequestJson({
       'context': <String, dynamic>{
         'history': history,
         'current_input': currentInput,
-        'default_scan_sources': defaultScanSources,
-        'source_text': includeSourceText
-            ? <String, dynamic>{
-                'character_description': characterDescription,
-                'character_personality': characterPersonality,
-                'character_depth_prompt': characterDepthPrompt,
-                'scenario': scenario,
-                'creator_notes': creatorNotes,
-                'persona_description': personaDescription,
-              }
-            : <String, dynamic>{},
+        'default_scan_sources': const ['history'],
+        'source_text': <String, dynamic>{
+          'character_description': characterDescription,
+          'character_personality': characterPersonality,
+          'character_depth_prompt': characterDepthPrompt,
+          'scenario': scenario,
+          'creator_notes': creatorNotes,
+          'persona_description': personaDescription,
+        },
         'speaker_id': characterId,
         'speaker_tags': characterTags,
         'generation_trigger': 'normal',
@@ -200,7 +183,7 @@ Map<String, dynamic> matchRequestJson({
       },
       'injected_units': <String>[],
     },
-    'environment': <String, dynamic>{},
+    'environment': <String, dynamic>{'random_seed': randomSeed},
   };
 }
 
@@ -286,9 +269,26 @@ Map<String, dynamic> _runtimePolicy(WorldbookEntry entry) {
   return <String, dynamic>{
     if (budget is Map) ...Map<String, dynamic>.from(budget),
     if (output is Map) ...Map<String, dynamic>.from(output),
-    if (targeting is Map) 'scanSources': targeting['scanSources'],
+    if (targeting is Map) ...{
+      'scanSources': targeting['scanSources'],
+      'requiredTermGroups': targeting['requiredTermGroups'],
+    },
     if (activation is Map) ...Map<String, dynamic>.from(activation),
   };
+}
+
+List<List<String>> _termGroups(Object? value) {
+  if (value is! List) return const [];
+  final result = <List<String>>[];
+  for (final raw in value.whereType<List<Object?>>()) {
+    final terms = raw
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (terms.isNotEmpty) result.add(terms);
+  }
+  return result;
 }
 
 String _knowledgeTier(WorldbookEntry entry, Map<String, dynamic> policy) {
