@@ -4,32 +4,15 @@ on:
   push:
     branches: [main, Biluo-003]
   pull_request:
-    branches: [main, Biluo-003]
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: starry_injection_service
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: starry_injection_service
-      - uses: actions/checkout@v4
-        with:
-          repository: BiluoViS/starry_domain_entities
-          ref: ${{ github.base_ref || github.ref_name }}
-          path: starry_domain_entities
-      - uses: actions/checkout@v4
-        with:
-          repository: BiluoViS/starry_character_card_codec
-          ref: ${{ github.base_ref || github.ref_name }}
-          path: starry_character_card_codec
       - uses: actions/checkout@v4
         with:
           repository: BiluoViS/starry_prompt_compiler
-          ref: ${{ github.base_ref || github.ref_name }}
           path: starry_prompt_compiler
       - uses: dtolnay/rust-toolchain@stable
       - uses: dart-lang/setup-dart@v1

@@ -12,8 +12,6 @@
 // (its matcher was plain substring, so `matchWholeWords`, `caseSensitive` and
 // `selectiveLogic` had no effect) — and fail-open hid the divergence.
 
-import 'dart:math';
-
 import 'package:starry_domain_entities/starry_domain_entities.dart';
 
 import '../assets/injection_asset_source.dart';
@@ -28,17 +26,10 @@ class InjectionResolver {
     required InjectionAssetSource assetSource,
     CardSystemTextRenderer renderer = const CardSystemTextRenderer(),
     void Function(String message)? logger,
-    int Function()? matchRandomSeed,
   }) : _assetSource = assetSource,
        _renderer = renderer,
-       _log = logger,
-       _matchRandomSeed = matchRandomSeed ?? _newMatchSeed;
+       _log = logger;
 
-  // Rust owns the rolls. Each resolve gets one independent stream, which a
-  // host can reproduce by supplying its seed instead of drawing a new one.
-  static final _random = Random();
-  static int _newMatchSeed() => _random.nextInt(1 << 30);
-  final int Function() _matchRandomSeed;
   final InjectionAssetSource _assetSource;
   final CardSystemTextRenderer _renderer;
 
@@ -115,6 +106,7 @@ class InjectionResolver {
             recall,
             history: snapshotContext.history,
             currentInput: null,
+            defaultScanSources: const <String>['history'],
             personaDescription: snapshotContext.personaDescription,
           );
     if (matches.isEmpty) {
@@ -144,7 +136,7 @@ class InjectionResolver {
     // hosts keep injected content in their log, so "always on" must not mean
     // "appended again every turn".
     final entries = <ResolvedEntry>[];
-    for (final source in _inInjectionOrder(admitted)) {
+    for (final source in _inInjectionOrder(admitted, flattened)) {
       final seenContent = request.alreadyInjectedContent;
       final digest = seenContent == null
           ? null
@@ -190,16 +182,52 @@ class InjectionResolver {
   /// `insertionOrder` ascending, ties broken by position in the flattened books.
   List<FlatInjectionEntry> _inInjectionOrder(
     List<FlatInjectionEntry> admitted,
+    List<FlatInjectionEntry> flattened,
   ) {
+    final sourceOrderById = <String, int>{
+      for (final item in flattened) item.unitId: item.sourceOrder,
+    };
     return admitted.toList()..sort((a, b) {
       final byOrder = a.injectionOrder.compareTo(b.injectionOrder);
-      return byOrder != 0 ? byOrder : a.sourceOrder.compareTo(b.sourceOrder);
+      if (byOrder != 0) return byOrder;
+      return (sourceOrderById[a.unitId] ?? 0).compareTo(
+        sourceOrderById[b.unitId] ?? 0,
+      );
     });
   }
 
-  /// Flat probes and snapshot history have the same default source: history.
-  /// Explicit sources remain entry-local; all entries share Rust's recursion
-  /// state, recall limit and one probability stream.
+  /// Runs the compiler's matcher, scanning each entry's declared sources only.
+  ///
+  /// Entries are matched in two groups because the scan scope is per-entry, and
+  /// the matcher takes one context per call:
+  ///
+  ///  * entries with no explicit `scanSources` scan **the probe only**. That is
+  ///    SillyTavern's default (`matchCharacterDescription` and friends default to
+  ///    off), and it matters enormously here: the matcher treats an empty source
+  ///    list as "scan everything", so handing it a context pre-filled with card
+  ///    text would make every card keyword fire on every turn — a plain "你好"
+  ///    would drag in the entire worldbook because the card mentions 折光, 叶漫
+  ///    and so on.
+  ///  * entries that *did* opt in (the codec translated their `match*` flags into
+  ///    canonical `scanSources`) get the full context, and the matcher scopes it
+  ///    down to exactly the sources they asked for.
+  ///
+  /// Both groups see the same entry list, so cross-entry recursion still works;
+  /// results are merged de-duplicated and restored to flatten order.
+  ///
+  /// This method does not sort by budget priority. The admission service owns
+  /// ignoreBudget, tier, numeric budgetPriority and stable unit ID precedence
+  /// for this external allowance; response placement is restored afterwards.
+  /// Pre-sorting here would either duplicate that logic or, worse, disagree with
+  /// it. All this restores is the deterministic flatten order, so the two matcher
+  /// passes cannot make the hand-off depend on which group matched first.
+  ///
+  /// [maxRecursionDepth] comes from the books' own settings (see
+  /// [_recursionDepthFor]) rather than the matcher's default, because the matcher
+  /// always cascades and only the book knows whether it should.
+  ///
+  /// [recall] likewise comes from the books (see [_recallFor]); when disabled the
+  /// matcher behaves exactly as it did before the channel existed.
   List<RustInjectionMatch> _match(
     List<FlatInjectionEntry> flattened,
     List<ResolvedWorldbook> books,
@@ -208,6 +236,7 @@ class InjectionResolver {
     WorldInfoRecallOptions recall, {
     List<String> history = const <String>[],
     String? currentInput,
+    List<String> defaultScanSources = const <String>[],
     String? personaDescription,
   }) {
     final worldbooks = {for (final book in books) book.id: book.book};
@@ -220,53 +249,103 @@ class InjectionResolver {
     final creatorNotes = card?.creatorNotes ?? '';
     final persona = personaDescription ?? '';
 
-    final payload = matchRequestJson(
-      entries: flattened,
-      books: worldbooks,
-      currentInput: currentInput,
-      characterId: characterId,
-      characterTags: tags,
-      characterDescription: description,
-      characterPersonality: personality,
-      characterDepthPrompt: depthPrompt,
-      scenario: scenario,
-      creatorNotes: creatorNotes,
-      personaDescription: persona,
-      minScore: recall.minScore,
-      maxCandidates: recall.maxCandidates,
-      history: history,
-      flat: currentInput != null,
-      randomSeed: _matchRandomSeed(),
-    );
-    final result = PromptCompilerFfi.instance().callAny(
-      'starry_prompt_compiler_match',
-      payload,
-    );
-    final matches = (result is Map ? result['matches'] : result) as List;
-    final byIdentity = {
-      for (final item in flattened) (item.bookId, item.uid): item,
-    };
-    final found = <(String, String), RustInjectionMatch>{};
-    for (final value in matches) {
-      final raw = value as Map;
-      final key = (raw['book_id'] as String, raw['entry_id'] as String);
-      final item = byIdentity[key];
-      if (item == null) throw StateError('unknown native match identity');
-      item.matchedKey = raw['matched_key'] as String?;
-      found[key] = RustInjectionMatch(
-        book: item,
-        entry: item.unitId,
-        matchedKey: item.matchedKey,
-        reason: switch (raw['reason']) {
-          'lexical' => 'semantic',
-          final reason => '$reason',
-        },
-        score: (raw['score'] as num?)?.toDouble(),
+    final merged = <String, RustInjectionMatch>{};
+    void collect({
+      required bool? probeOnly,
+      required List<String> requestHistory,
+      required String? requestCurrentInput,
+      required List<String> defaultSources,
+      required bool includeSourceText,
+    }) {
+      final payload = matchRequestJson(
+        entries: flattened,
+        books: worldbooks,
+        currentInput: requestCurrentInput,
+        characterId: characterId,
+        characterTags: tags,
+        characterDescription: description,
+        characterPersonality: personality,
+        characterDepthPrompt: depthPrompt,
+        scenario: scenario,
+        creatorNotes: creatorNotes,
+        personaDescription: persona,
+        minScore: recall.minScore,
+        maxCandidates: recall.maxCandidates,
+        probeOnly: probeOnly,
+        history: requestHistory,
+        defaultScanSources: defaultSources,
+        includeSourceText: includeSourceText,
+        flat: requestCurrentInput != null,
       );
+      final result = PromptCompilerFfi.instance().callAny(
+        'starry_prompt_compiler_match',
+        payload,
+      );
+      final matches = result is Map ? result['matches'] : result;
+      if (matches is! List) return;
+      for (final raw in matches) {
+        if (raw is! Map) continue;
+        final bookId = '${raw['book_id']}';
+        final entryId = '${raw['entry_id']}';
+        final item = flattened.firstWhere(
+          (candidate) => candidate.unitId == entryId,
+          orElse: () => flattened.firstWhere(
+            (candidate) =>
+                candidate.bookId == bookId && candidate.uid == entryId,
+            orElse: () => throw StateError('unknown match $bookId/$entryId'),
+          ),
+        );
+        item.matchedKey = raw['matched_key'] as String?;
+        merged.putIfAbsent(
+          item.unitId,
+          () => RustInjectionMatch(
+            book: item,
+            entry: entryId,
+            matchedKey: raw['matched_key'] as String?,
+            reason: switch (raw['reason']) {
+              'lexical' => 'semantic',
+              final reason => '$reason',
+            },
+            score: (raw['score'] as num?)?.toDouble(),
+          ),
+        );
+      }
     }
-    return [
+
+    if (history.isNotEmpty || currentInput == null) {
+      collect(
+        probeOnly: null,
+        requestHistory: history,
+        requestCurrentInput: currentInput,
+        defaultSources: defaultScanSources,
+        includeSourceText: true,
+      );
+    } else {
+      collect(
+        probeOnly: true,
+        requestHistory: const <String>[],
+        requestCurrentInput: currentInput,
+        defaultSources: const <String>[],
+        includeSourceText: false,
+      );
+      final hasOptIn = flattened.any((entry) {
+        final scanSources = knowledgeEntryJson(entry)['scan_sources'];
+        return scanSources is List && scanSources.isNotEmpty;
+      });
+      if (hasOptIn) {
+        collect(
+          probeOnly: false,
+          requestHistory: const <String>[],
+          requestCurrentInput: currentInput,
+          defaultSources: const <String>[],
+          includeSourceText: true,
+        );
+      }
+    }
+
+    return <RustInjectionMatch>[
       for (final item in flattened)
-        if (found[(item.bookId, item.uid)] case final match?) match,
+        if (merged[item.unitId] case final match?) match,
     ];
   }
 
