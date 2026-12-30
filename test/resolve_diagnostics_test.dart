@@ -9,12 +9,27 @@ import 'package:test/test.dart';
 Future<InjectionResolver> _resolverFor(
   Directory dir,
   String label,
-  String bindingJson,
-) async {
+  String bindingJson, {
+  CardParseService? parser,
+}) async {
   final file = File('${dir.path}/binding_$label.json');
   await file.writeAsString(bindingJson);
-  final source = await FileInjectionAssetSource.fromBindingFile(file.path);
+  final source = await FileInjectionAssetSource.fromBindingFile(
+    file.path,
+    parser: parser,
+  );
   return InjectionResolver(assetSource: source);
+}
+
+/// Synthetic parser that throws a `FormatException` embedding the raw file
+/// contents in `FormatException.source`, guaranteeing `error.toString()` leaks
+/// file prose regardless of Dart SDK / codec error wording changes.
+class _SourceLeakingCardParseService extends CardParseService {
+  @override
+  Future<ParsedCharacterPackage> parseCharacterFile(String filePath) async {
+    final source = await File(filePath).readAsString();
+    throw FormatException('Unexpected end of input', source, source.length - 1);
+  }
 }
 
 String _escape(String path) => path.replaceAll(r'\', r'\\');
@@ -217,52 +232,78 @@ void main() {
 
     test('a decode detail is reported without leaking file contents', () async {
       // Not a theoretical concern. Dart's FormatException.toString() appends a
-      // SNIPPET OF THE SOURCE TEXT, so handing the raw exception to the host
-      // would publish part of the file -- which for a character card is the
-      // user's own prose. Verified directly below rather than assumed.
+      // SNIPPET OF THE SOURCE TEXT when `source` is attached, so handing the
+      // raw exception to the host would publish part of the file -- which for
+      // a character card is the user's own prose.
       const secret = 'CONFIDENTIAL-DRAFT-TEXT';
       final broken = File('${dir.path}/secret.card.json');
       await broken.writeAsString('{"name":"Ann","description":"$secret" ');
 
-      // The premise: the underlying error really does carry the file text.
+      void assertRedacted422(InjectionHttpResponse response) {
+        expect(response.statusCode, 422);
+        final message = response.body['message'] as String;
+
+        // Whole-body check, not just the message: no field may carry the text.
+        expect(response.body.toString(), isNot(contains(secret)));
+
+        // And nothing from the file's payload at all -- checking one keyword
+        // would pass for a detail that happened to cut the secret off mid-line.
+        expect(message, isNot(contains('description')));
+        expect(message, isNot(contains('Ann')));
+        expect(message, isNot(contains('{')));
+
+        // Single line and bounded, so it stays usable in a per-row diagnostic.
+        expect(message.contains('\n'), isFalse);
+        expect(message.contains('\r'), isFalse);
+        expect(message.length, lessThan(260));
+      }
+
+      // 1) Controlled synthetic exception: guarantees the raw FormatException
+      //    really carries the sensitive file text in `toString()` independent
+      //    of Dart SDK / codec wording, proving FileInjectionAssetSource strips
+      //    the source snippet and preserves only the safe complaint.
+      final leakingParser = _SourceLeakingCardParseService();
       Object? raw;
       try {
-        await CardParseService().parseCharacterFile(broken.path);
+        await leakingParser.parseCharacterFile(broken.path);
       } on Object catch (error) {
         raw = error;
       }
       expect(
         raw.toString(),
         contains(secret),
-        reason: 'premise: the decoder error leaks file text, so the detail ',
+        reason:
+            'premise: the synthetic decoder error leaks file text in toString()',
       );
 
-      final response = await handleResolve(
+      final syntheticResponse = await handleResolve(
         <String, dynamic>{'characterCardId': 'c1', 'probe': 'hi'},
         await _resolverFor(
           dir,
-          'leak',
+          'leak_synthetic',
+          '{"cards":[{"id":"c1","file":"${_escape(broken.path)}"}],'
+              '"worldbooks":[]}',
+          parser: leakingParser,
+        ),
+      );
+      assertRedacted422(syntheticResponse);
+      expect(
+        syntheticResponse.body['message'] as String,
+        contains('Unexpected end of input'),
+      );
+
+      // 2) Real CardParseService path on the same malformed file: must still
+      //    return a clean 422 diagnostic without leaking file contents.
+      final realResponse = await handleResolve(
+        <String, dynamic>{'characterCardId': 'c1', 'probe': 'hi'},
+        await _resolverFor(
+          dir,
+          'leak_real',
           '{"cards":[{"id":"c1","file":"${_escape(broken.path)}"}],'
               '"worldbooks":[]}',
         ),
       );
-
-      expect(response.statusCode, 422);
-      final message = response.body['message'] as String;
-
-      // Whole-body check, not just the message: no field may carry the text.
-      expect(response.body.toString(), isNot(contains(secret)));
-
-      // And nothing from the file's payload at all -- checking one keyword
-      // would pass for a detail that happened to cut the secret off mid-line.
-      expect(message, isNot(contains('description')));
-      expect(message, isNot(contains('Ann')));
-      expect(message, isNot(contains('{')));
-
-      // Single line and bounded, so it stays usable in a per-row diagnostic.
-      expect(message.contains('\n'), isFalse);
-      expect(message.contains('\r'), isFalse);
-      expect(message.length, lessThan(260));
+      assertRedacted422(realResponse);
     });
 
     test('a long decoder complaint is truncated', () async {

@@ -168,6 +168,77 @@ Future<InjectionHttpResponse> handleResolve(
 typedef ResponseInterceptor =
     Future<InjectionHttpResponse?> Function(InjectionHttpResponse response);
 
+/// Internal ABI handshake path exposed when running as a Rust-authorized DSH
+/// gateway sidecar.
+const String sidecarInternalAbiPath = '/internal/abi';
+
+/// Header carrying the Sidecar/DSH internal ABI digest.
+const String sidecarAbiDigestHeader = 'X-Starry-Sidecar-Abi-Digest';
+
+/// Header carrying the one-time boot secret from the Rust Host.
+const String sidecarBootSecretHeader = 'X-Starry-Sidecar-Boot-Secret';
+
+/// Header carrying a Rust-signed restricted grant.
+const String sidecarGrantHeader = 'X-Starry-Sidecar-Grant';
+
+/// Correlation header shared across Rust Host <-> Sidecar/DSH calls.
+const String starryRequestIdHeader = 'X-Starry-Request-Id';
+
+/// Outcome of an external request authorization hook (for example, Rust Host
+/// `SidecarGrant` verification for `:44777` or `/api/workspace/v1/gateway/*`).
+class InjectionAuthDecision {
+  const InjectionAuthDecision.allowed({this.context})
+    : statusCode = 200,
+      errorCode = null,
+      message = null;
+
+  const InjectionAuthDecision.denied({
+    required this.statusCode,
+    required this.errorCode,
+    this.message,
+  }) : context = null;
+
+  final int statusCode;
+  final String? errorCode;
+  final String? message;
+  final Object? context;
+
+  bool get isAllowed => errorCode == null;
+}
+
+final _injectionAuthKey = Object();
+
+/// Only available to the async call chain of this authorized request. Never
+/// cache a caller's grant on the shared resolver or asset source.
+Object? get currentInjectionAuthContext => Zone.current[_injectionAuthKey];
+
+/// Authorizes an incoming HTTP request before any business read or resolution.
+typedef InjectionRequestAuthorizer =
+    Future<InjectionAuthDecision> Function(
+      HttpRequest request,
+      String normalizedPath,
+    );
+
+/// Re-verifies live authorization after resolving assets and before disclosing
+/// response bytes to the caller.
+typedef InjectionPostResponseAuthorizer =
+    Future<InjectionAuthDecision> Function(
+      HttpRequest request,
+      String normalizedPath,
+      Object? authContext,
+    );
+
+/// Optional V1 gateway binding management handler served under
+/// `/api/workspace/v1/gateway`, `/api/workspace/v1/gateway/candidates`, and
+/// `/api/workspace/v1/gateway/operations/<id>` after SidecarGrant authorization
+/// (`B3-07.c`).
+typedef InjectionGatewayManagementHandler =
+    Future<InjectionHttpResponse> Function(
+      HttpRequest request,
+      String managementPath,
+      Object? authContext,
+    );
+
 /// The loopback HTTP server.
 class StarryLocalInjectionServer {
   StarryLocalInjectionServer({
@@ -180,6 +251,13 @@ class StarryLocalInjectionServer {
     this.assetProbe,
     this.nativeReadiness,
     this.coreSnapshotResolver,
+    this.requestAuthorizer,
+    this.postResponseAuthorizer,
+    this.gatewayManagementHandler,
+    this.sidecarAbiDigest,
+    this.sidecarBootSecret,
+    this.enableGatewayPrefix = false,
+    this.allowLegacyApiKey = true,
     void Function(String message)? logger,
   }) : healthSource = healthSource ?? const _AlwaysReadyHealthSource(),
        bindingsSource = bindingsSource ?? const EmptyBindingsReadSource(),
@@ -189,6 +267,35 @@ class StarryLocalInjectionServer {
   final String apiKey;
   final int port;
   final ResponseInterceptor? interceptor;
+
+  /// Optional Rust restricted-grant authorizer. When set with
+  /// [allowLegacyApiKey] == false, static bearer API keys are rejected and
+  /// every request must present a verified Rust Sidecar grant.
+  final InjectionRequestAuthorizer? requestAuthorizer;
+
+  /// Optional live post-response re-verification hook invoked before writing
+  /// the response body to prevent disclosure after mid-flight revocation.
+  final InjectionPostResponseAuthorizer? postResponseAuthorizer;
+
+  /// Optional V1 gateway management handler (`GET/PUT /api/workspace/v1/gateway`,
+  /// `POST /api/workspace/v1/gateway/candidates`,
+  /// `GET /api/workspace/v1/gateway/operations/<id>`).
+  final InjectionGatewayManagementHandler? gatewayManagementHandler;
+
+  /// Optional internal ABI digest served at `GET /internal/abi` and echoed in
+  /// `X-Starry-Sidecar-Abi-Digest` when configured for Rust Host proxying.
+  final String? sidecarAbiDigest;
+
+  /// Optional ephemeral boot secret verified on `GET /internal/abi` when set.
+  final String? sidecarBootSecret;
+
+  /// When true, accepts Rust Host proxied `/api/workspace/v1/gateway/*` paths
+  /// in addition to direct `/v1/*` routes.
+  final bool enableGatewayPrefix;
+
+  /// Whether legacy static `Authorization: Bearer <apiKey>` remains accepted
+  /// when no `X-Starry-Sidecar-Grant` header is supplied.
+  final bool allowLegacyApiKey;
 
   /// Answers `GET /v1/health`.
   ///
@@ -314,11 +421,29 @@ class StarryLocalInjectionServer {
       final response = await _route(request);
       final effective = await interceptor?.call(response) ?? response;
       status = effective.statusCode;
+      final rawReqIds = request.headers[starryRequestIdHeader];
+      final reqId = (rawReqIds == null || rawReqIds.isEmpty)
+          ? null
+          : rawReqIds.first.trim();
       request.response
         ..statusCode = effective.statusCode
         ..headers.contentType = ContentType.json
-        ..headers.set('X-Starry-Api-Version', starryApiVersion)
-        ..write(jsonEncode(effective.body));
+        ..headers.set('X-Starry-Api-Version', starryApiVersion);
+      if (effective.statusCode == 405 && effective.body['allow'] is String) {
+        request.response.headers.set(
+          HttpHeaders.allowHeader,
+          effective.body['allow'] as String,
+        );
+      }
+      if (reqId != null && reqId.isNotEmpty) {
+        request.response.headers.set(starryRequestIdHeader, reqId);
+      }
+      if (sidecarAbiDigest != null &&
+          request.uri.path == sidecarInternalAbiPath &&
+          effective.statusCode == 200) {
+        request.response.headers.set(sidecarAbiDigestHeader, sidecarAbiDigest!);
+      }
+      request.response.write(jsonEncode(effective.body));
       _logRequest(request, effective, started);
     } catch (error) {
       // Deliberately terse: an error path must not echo card or worldbook text.
@@ -336,6 +461,57 @@ class StarryLocalInjectionServer {
     } finally {
       await request.response.close();
     }
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    final aUnits = a.codeUnits;
+    final bUnits = b.codeUnits;
+    if (aUnits.length != bUnits.length || aUnits.isEmpty) return false;
+    var diff = 0;
+    for (var i = 0; i < aUnits.length; i++) {
+      diff |= aUnits[i] ^ bUnits[i];
+    }
+    return diff == 0;
+  }
+
+  /// Maps `/api/workspace/v1/gateway/*` onto canonical injection routes when
+  /// [enableGatewayPrefix] is enabled.
+  ({String path, bool gatewayPrefixed, bool management})? _normalizePath(
+    String rawPath,
+  ) {
+    if (rawPath == resolveInjectionsPath ||
+        rawPath == corePath ||
+        rawPath == healthPath ||
+        rawPath == bindingsPath) {
+      return (path: rawPath, gatewayPrefixed: false, management: false);
+    }
+    if (!enableGatewayPrefix) return null;
+    const prefix = '/api/workspace/v1/gateway';
+    if (gatewayManagementHandler != null && rawPath == prefix) {
+      return (path: '/gateway', gatewayPrefixed: true, management: true);
+    }
+    if (!rawPath.startsWith('$prefix/')) return null;
+    final sub = rawPath.substring(prefix.length);
+    if (sub == '/inject') {
+      return (
+        path: resolveInjectionsPath,
+        gatewayPrefixed: true,
+        management: false,
+      );
+    }
+    if (sub == resolveInjectionsPath ||
+        sub == corePath ||
+        sub == healthPath ||
+        sub == bindingsPath) {
+      return (path: sub, gatewayPrefixed: true, management: false);
+    }
+    if (gatewayManagementHandler != null &&
+        (sub == '/candidates' ||
+            (sub.startsWith('/operations/') &&
+                sub.length > '/operations/'.length))) {
+      return (path: '/gateway$sub', gatewayPrefixed: true, management: true);
+    }
+    return null;
   }
 
   /// One structured line per request, carrying shapes and counts but no content.
@@ -371,48 +547,171 @@ class StarryLocalInjectionServer {
     _log('starry-injection ${fields.join(' ')}');
   }
 
+  static bool _hasForbiddenQueryToken(Uri uri) {
+    final raw = uri.query;
+    if (raw.isEmpty) return false;
+    for (final segment in raw.split('&')) {
+      if (segment.isEmpty) continue;
+      final eq = segment.indexOf('=');
+      final rawKey = eq >= 0 ? segment.substring(0, eq) : segment;
+      String decodedKey;
+      try {
+        decodedKey = Uri.decodeQueryComponent(rawKey).trim().toLowerCase();
+      } on ArgumentError {
+        decodedKey = rawKey.trim().toLowerCase();
+      }
+      if (decodedKey == 'token' ||
+          decodedKey == 'access_token' ||
+          decodedKey == 'auth' ||
+          decodedKey == 'bearer' ||
+          decodedKey == 'api_key') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<InjectionHttpResponse> _route(HttpRequest request) async {
-    final path = request.uri.path;
-    if (path != resolveInjectionsPath &&
-        path != corePath &&
-        path != healthPath &&
-        path != bindingsPath) {
+    if (_hasForbiddenQueryToken(request.uri)) {
+      return const InjectionHttpResponse(400, <String, dynamic>{
+        'error': 'query_token_forbidden',
+        'message': 'Query parameter tokens are forbidden',
+      });
+    }
+    final rawPath = request.uri.path;
+    if (sidecarAbiDigest != null && rawPath == sidecarInternalAbiPath) {
+      if (request.method != 'GET') {
+        return const InjectionHttpResponse(405, <String, dynamic>{
+          'error': 'method_not_allowed',
+          'allow': 'GET',
+        });
+      }
+      if (sidecarBootSecret != null && sidecarBootSecret!.isNotEmpty) {
+        final gotSecret = request.headers.value(sidecarBootSecretHeader);
+        if (gotSecret == null ||
+            !_constantTimeEquals(gotSecret, sidecarBootSecret!)) {
+          return const InjectionHttpResponse(401, <String, dynamic>{
+            'error': 'unauthorized',
+            'message': 'invalid sidecar boot secret',
+          });
+        }
+      }
+      return InjectionHttpResponse(200, <String, dynamic>{
+        'abi_digest': sidecarAbiDigest,
+      });
+    }
+
+    final normalized = _normalizePath(rawPath);
+    if (normalized == null) {
       return const InjectionHttpResponse(404, <String, dynamic>{
         'error': 'not_found',
         'message': 'unknown path',
       });
     }
+    final path = normalized.path;
 
     // Read paths are GET, resolve is POST. Any other verb on a read path is
     // rejected rather than tolerated: a POST or DELETE reaching /v1/bindings is
     // a caller trying to write, and answering it with anything except 405 --
     // including a friendly 200 that ignores the body -- would suggest the write
     // was accepted.
-    final expectedMethod = path == resolveInjectionsPath || path == corePath
-        ? 'POST'
-        : 'GET';
-    if (request.method != expectedMethod) {
-      return InjectionHttpResponse(405, <String, dynamic>{
-        'error': 'method_not_allowed',
-        'allow': expectedMethod,
-      });
+    if (normalized.management) {
+      final allowedMethods = path == '/gateway'
+          ? const <String>{'GET', 'PUT'}
+          : path == '/gateway/candidates'
+          ? const <String>{'POST'}
+          : const <String>{'GET'};
+      if (!allowedMethods.contains(request.method)) {
+        return InjectionHttpResponse(405, <String, dynamic>{
+          'error': 'method_not_allowed',
+          'allow': allowedMethods.join(', '),
+        });
+      }
+    } else {
+      final expectedMethod = path == resolveInjectionsPath || path == corePath
+          ? 'POST'
+          : 'GET';
+      if (request.method != expectedMethod) {
+        return InjectionHttpResponse(405, <String, dynamic>{
+          'error': 'method_not_allowed',
+          'allow': expectedMethod,
+        });
+      }
     }
 
     // Version before auth: a version mismatch means the caller speaks a
     // different protocol, and reporting that is more useful than a 401 that
     // suggests a bad key.
-    if (request.headers.value('X-Starry-Api-Version') != starryApiVersion) {
+    final apiVersionHeader = request.headers.value('X-Starry-Api-Version');
+    if (normalized.gatewayPrefixed) {
+      if (apiVersionHeader != null && apiVersionHeader != starryApiVersion) {
+        return const InjectionHttpResponse(400, <String, dynamic>{
+          'error': 'bad_request',
+          'message': 'unsupported X-Starry-Api-Version',
+        });
+      }
+    } else if (apiVersionHeader != starryApiVersion) {
       return const InjectionHttpResponse(400, <String, dynamic>{
         'error': 'bad_request',
         'message': 'unsupported or missing X-Starry-Api-Version',
       });
     }
-    if (request.headers.value('Authorization') != 'Bearer $apiKey') {
+
+    Object? authContext;
+    var usedSidecarAuth = false;
+    if (requestAuthorizer != null) {
+      // Fail-closed (`B3-07.a`): whenever a restricted SidecarGrant authorizer
+      // is configured, NEVER allow legacy static API keys to bypass it.
+      usedSidecarAuth = true;
+      final decision = await requestAuthorizer!(request, path);
+      if (!decision.isAllowed) {
+        return InjectionHttpResponse(decision.statusCode, <String, dynamic>{
+          'error': decision.errorCode,
+          if (decision.message != null) 'message': decision.message,
+        });
+      }
+      authContext = decision.context;
+    } else if (!allowLegacyApiKey) {
       return const InjectionHttpResponse(401, <String, dynamic>{
         'error': 'unauthorized',
+        'message': 'restricted sidecar grant required',
       });
+    } else {
+      final gotAuth = request.headers.value('Authorization');
+      if (gotAuth == null || !_constantTimeEquals(gotAuth, 'Bearer $apiKey')) {
+        return const InjectionHttpResponse(401, <String, dynamic>{
+          'error': 'unauthorized',
+        });
+      }
     }
 
+    final response = normalized.management
+        ? await gatewayManagementHandler!(request, path, authContext)
+        : await runZoned(
+            () => _dispatchAuthorized(
+              request,
+              path,
+              gatewayPrefixed: normalized.gatewayPrefixed,
+            ),
+            zoneValues: {_injectionAuthKey: authContext},
+          );
+    if (usedSidecarAuth && postResponseAuthorizer != null) {
+      final post = await postResponseAuthorizer!(request, path, authContext);
+      if (!post.isAllowed) {
+        return InjectionHttpResponse(post.statusCode, <String, dynamic>{
+          'error': post.errorCode,
+          if (post.message != null) 'message': post.message,
+        });
+      }
+    }
+    return response;
+  }
+
+  Future<InjectionHttpResponse> _dispatchAuthorized(
+    HttpRequest request,
+    String path, {
+    required bool gatewayPrefixed,
+  }) async {
     // Health carries no body, so the JSON content type and size checks below
     // would reject a perfectly well-formed probe.
     if (path == healthPath) {
@@ -439,10 +738,13 @@ class StarryLocalInjectionServer {
     // is speaking a different protocol, and saying so beats letting `jsonDecode`
     // fail later with a vaguer message.
     if (!_isJsonContentType(request.headers.contentType)) {
-      return const InjectionHttpResponse(400, <String, dynamic>{
-        'error': 'bad_request',
-        'message': 'Content-Type must be application/json',
-      });
+      return InjectionHttpResponse(
+        gatewayPrefixed ? 415 : 400,
+        <String, dynamic>{
+          'error': gatewayPrefixed ? 'unsupported_media_type' : 'bad_request',
+          'message': 'Content-Type must be application/json',
+        },
+      );
     }
 
     final declared = request.headers.contentLength;
