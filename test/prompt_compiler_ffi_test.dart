@@ -165,7 +165,6 @@ void main() {
           contains('native compiler unavailable: native_unavailable'),
         );
       },
-      skip: Platform.isWindows || Platform.isLinux ? false : 'POSIX layout',
     );
   });
 }
